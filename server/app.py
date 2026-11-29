@@ -62,11 +62,17 @@ def conn() -> sqlite3.Connection:
 
 
 def auth(x_api_key: Optional[str] = Header(default=None)) -> str:
-    if not API_KEYS:
-        return "demo"
-    if not x_api_key or x_api_key not in API_KEYS:
-        raise HTTPException(status_code=401, detail="Clé API invalide")
-    return API_KEYS[x_api_key]
+    """Clé optionnelle : le serveur n'écoute qu'en LAN et sur le VPN (UFW).
+
+    - sans clé  → compte par défaut « fabrice »
+    - clé valide → compte associé (permet plusieurs utilisateurs)
+    - clé fausse → 401
+    """
+    if not x_api_key:
+        return "fabrice"
+    if x_api_key in API_KEYS:
+        return API_KEYS[x_api_key]
+    raise HTTPException(status_code=401, detail="Clé API invalide")
 
 
 # ---------------------------------------------------------------- recherche

@@ -66,8 +66,8 @@ private fun ArmoireRoot() {
     val api = app.api
     val scope = rememberCoroutineScope()
 
-    // Première ouverture : sans clé API, on atterrit directement sur les Réglages.
-    var onglet by rememberSaveable { mutableIntStateOf(if (prefs.estConfigure) 0 else 3) }
+    // Ouverture directe sur le scanner : le serveur et la clé ont des valeurs par défaut.
+    var onglet by rememberSaveable { mutableIntStateOf(0) }
     var ficheCis by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheCode by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheInitiale by remember { mutableStateOf<Medicament?>(null) }

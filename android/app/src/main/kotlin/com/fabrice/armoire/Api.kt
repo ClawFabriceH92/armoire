@@ -136,14 +136,14 @@ class ArmoireApi(private val prefs: Prefs, private val cacheDir: File) {
         method: String = "GET",
         corps: JSONObject? = null,
     ): String {
-        if (prefs.apiKey.isBlank()) {
-            throw ApiException(401, "Aucune clé API enregistrée. Ouvre les Réglages.")
-        }
         val url = Prefs.normaliserUrl(prefs.serverUrl) + chemin
         val builder = Request.Builder()
             .url(url)
-            .header("X-API-Key", prefs.apiKey)
             .header("Accept", "application/json")
+        // La clé est optionnelle : sans clé, le serveur utilise le compte par défaut.
+        if (prefs.apiKey.isNotBlank()) {
+            builder.header("X-API-Key", prefs.apiKey)
+        }
 
         when {
             method == "POST" && corps != null -> builder.post(
