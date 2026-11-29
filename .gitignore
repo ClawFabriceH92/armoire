@@ -1,6 +1,18 @@
 venv/
 data/raw/
 data/*.db
+data/*.log
 __pycache__/
 *.pyc
 *.log
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks
+keystore.properties
+*.iml
+.idea/
