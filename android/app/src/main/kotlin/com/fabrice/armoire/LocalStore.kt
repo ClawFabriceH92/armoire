@@ -49,6 +49,8 @@ class LocalStore(private val context: Context) {
         // Migration précédente interrompue (processus tué) : la sauvegarde
         // v1 est prioritaire pour ne jamais perdre l'armoire.
         val sauvegarde = File(cible.path + ".v1.bak")
+        val sauvegardeTmp = File(cible.path + ".v1.bak.tmp")
+        if (sauvegardeTmp.exists()) sauvegardeTmp.delete()
         if (cible.exists() && sauvegarde.exists()) {
             val version = runCatching { lireVersion(cible) }.getOrDefault(0)
             if (version < VERSION_BASE) {
@@ -114,6 +116,7 @@ class LocalStore(private val context: Context) {
     private fun migrerVersV2(cible: File) {
         val exportFichier = File(context.cacheDir, "armoire_migration_v1.json")
         val sauvegarde = File(cible.path + ".v1.bak")
+        val sauvegardeTmp = File(cible.path + ".v1.bak.tmp")
         val nouveau = File(cible.path + ".v2.tmp")
         var remplace = false
         try {
@@ -123,7 +126,14 @@ class LocalStore(private val context: Context) {
                 throw IllegalStateException("Export de l'armoire illisible.")
             }
 
-            cible.copyTo(sauvegarde, overwrite = true)
+            // Sauvegarde atomique : un fichier partiel ne doit jamais pouvoir
+            // être restauré à la place de la base de l'utilisateur.
+            cible.copyTo(sauvegardeTmp, overwrite = true)
+            Files.move(
+                sauvegardeTmp.toPath(),
+                sauvegarde.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
 
             context.assets.open(NOM_BASE).use { entree ->
                 FileOutputStream(nouveau).use { sortie ->
@@ -160,11 +170,12 @@ class LocalStore(private val context: Context) {
                 db.beginTransaction()
                 try {
                     reimporterV1(db, donnees)
-                    db.version = VERSION_BASE
                     db.setTransactionSuccessful()
                 } finally {
                     db.endTransaction()
                 }
+                // Marqueur de succès seulement après le commit complet.
+                db.version = VERSION_BASE
             } finally {
                 db.close()
             }
@@ -189,6 +200,7 @@ class LocalStore(private val context: Context) {
             )
         } finally {
             nouveau.delete()
+            sauvegardeTmp.delete()
             exportFichier.delete()
         }
     }
