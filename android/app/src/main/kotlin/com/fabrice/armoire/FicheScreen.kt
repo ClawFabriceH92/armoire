@@ -410,7 +410,7 @@ private fun TexteRcp(texte: String, titreSection: String) {
     val blocs = remember(texte) {
         formaterRcp(texte).ifEmpty { listOf(Bloc.Paragraphe(texte)) }
     }
-    var ouvert by remember(texte) { mutableStateOf(false) }
+    var ouvert by remember(texte) { mutableStateOf(texte.length <= 600) }
     var peutReduire by remember(texte) { mutableStateOf(false) }
     val contenu = remember(blocs, titreSection) {
         construireTexteRcp(blocs, titreSection)
