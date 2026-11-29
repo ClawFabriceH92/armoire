@@ -16,3 +16,6 @@ android/local.properties
 keystore.properties
 *.iml
 .idea/
+
+# Base embarquée : générée par tools/build_android_db.py, trop lourde pour git
+android/app/src/main/assets/*.db
