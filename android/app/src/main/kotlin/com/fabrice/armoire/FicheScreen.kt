@@ -7,12 +7,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,13 +58,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
-/** Écran 2 — fiche du médicament, avec ajout daté à l'armoire. */
+/** Écran 2 — fiche du médicament, texte RCP mis en forme. */
 @Composable
 fun FicheScreen(
     store: LocalStore,
@@ -100,9 +113,23 @@ fun FicheScreen(
         }
     }
 
+    fun ouvrirNotice(url: String?) {
+        if (url.isNullOrBlank()) {
+            scope.launch { snackbar.showSnackbar("Aucune notice disponible.") }
+            return
+        }
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: ActivityNotFoundException) {
+            scope.launch { snackbar.showSnackbar("Aucun navigateur trouvé.") }
+        }
+    }
+
     LaunchedEffect(cis) {
         if (initial == null) charger()
     }
+
+    val med = medicament
 
     @OptIn(ExperimentalMaterial3Api::class)
     Scaffold(
@@ -117,289 +144,465 @@ fun FicheScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (med != null) {
+                BarreActionsFiche(
+                    noticeDisponible = !med.noticeUrl.isNullOrBlank(),
+                    onNotice = { ouvrirNotice(med.noticeUrl) },
+                    onAjouter = {
+                        erreurAjout = null
+                        dialogue = true
+                    },
+                )
+            }
+        },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 chargement -> LoadingBox("Chargement de la fiche…")
                 erreur != null -> ErrorPanel(erreur!!, onRetry = { charger() })
-                medicament != null -> {
-                    val med = medicament!!
-                    val codeEffectif = codeScanne
-                        ?: med.presentations.firstOrNull()?.cip13
-                        ?: med.cis
+                med != null -> ContenuFiche(med)
+            }
+        }
+    }
 
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
-                    ) {
-                        item {
+    if (dialogue && med != null) {
+        val codeEffectif = codeScanne
+            ?: med.presentations.firstOrNull()?.cip13
+            ?: med.cis
+        DialoguePeremption(
+            enCours = enregistrement,
+            erreur = erreurAjout,
+            onAnnuler = { if (!enregistrement) dialogue = false },
+            onValider = { peremption ->
+                enregistrement = true
+                erreurAjout = null
+                scope.launch {
+                    try {
+                        store.ajouterBoite(codeEffectif, peremption)
+                        medicament = med.copy(
+                            dansBibliotheque = DansBibliotheque(1, peremption)
+                        )
+                        dialogue = false
+                        snackbar.showSnackbar(
+                            "Boîte ajoutée · péremption ${formaterPeremption(peremption)}"
+                        )
+                    } catch (e: ArmoireException) {
+                        erreurAjout = e.message
+                    } catch (e: Exception) {
+                        erreurAjout = "Ajout impossible : ${e.message ?: "erreur inconnue"}"
+                    } finally {
+                        enregistrement = false
+                    }
+                }
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- contenu
+
+@Composable
+private fun ContenuFiche(med: Medicament) {
+    val indications = med.indications?.takeIf { it.isNotBlank() }
+    val posologie = med.posologie?.takeIf { it.isNotBlank() }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { EnTeteFiche(med) }
+
+        med.dansBibliotheque?.let { deja ->
+            item { BandeauDejaDansArmoire(deja) }
+        }
+
+        if (indications != null) {
+            item {
+                CarteSection(
+                    titre = "À quoi ça sert",
+                    icone = Icons.Filled.Info,
+                    texte = indications,
+                )
+            }
+        }
+
+        if (indications != null && posologie != null) {
+            item {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )
+            }
+        }
+
+        if (posologie != null) {
+            item {
+                CarteSection(
+                    titre = "Posologie",
+                    icone = Icons.Filled.Schedule,
+                    texte = posologie,
+                )
+            }
+        }
+
+        if (indications == null && posologie == null) {
+            item { MessageFicheAbsente() }
+        }
+
+        if (med.composition.isNotEmpty()) {
+            item {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )
+            }
+            item { BlocComposition(med) }
+        }
+
+        if (med.presentations.isNotEmpty()) {
+            item { BlocPresentations(med) }
+        }
+    }
+}
+
+@Composable
+private fun EnTeteFiche(med: Medicament) {
+    val dosage = med.composition.firstOrNull()?.dosage?.takeIf { it.isNotBlank() }
+    val sousTitre = listOfNotNull(
+        med.forme?.takeIf { it.isNotBlank() },
+        dosage,
+    ).joinToString(" · ")
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                med.denomination,
+                fontSize = 22.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (sousTitre.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    sousTitre,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            med.titulaire?.let { laboratoire ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    laboratoire,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!med.conditionPrescription.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    med.conditionPrescription!!,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        BadgeOrdonnance(med.sansOrdonnance)
+    }
+}
+
+@Composable
+private fun BarreActionsFiche(
+    noticeDisponible: Boolean,
+    onNotice: () -> Unit,
+    onAjouter: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = onNotice,
+                enabled = noticeDisponible,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Voir la notice", maxLines = 1)
+            }
+            Button(
+                onClick = onAjouter,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Ajouter à mon armoire",
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarteSection(
+    titre: String,
+    icone: androidx.compose.ui.graphics.vector.ImageVector,
+    texte: String,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(4.dp)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Column(
+                Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        icone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(titre, style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(10.dp))
+                TexteRcp(texte, titre)
+            }
+        }
+    }
+}
+
+/**
+ * Corps de rubrique : 15sp / interligne 23sp, puces et sous-titres,
+ * replié à 8 lignes par défaut.
+ */
+@Composable
+private fun TexteRcp(texte: String, titreSection: String) {
+    val blocs = remember(texte) {
+        formaterRcp(texte).ifEmpty { listOf(Bloc.Paragraphe(texte)) }
+    }
+    var ouvert by remember(texte) { mutableStateOf(false) }
+    var peutReduire by remember(texte) { mutableStateOf(false) }
+    val contenu = remember(blocs, titreSection) {
+        construireTexteRcp(blocs, titreSection)
+    }
+
+    Text(
+        text = contenu,
+        fontSize = 15.sp,
+        lineHeight = 23.sp,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = if (ouvert) Int.MAX_VALUE else 8,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { resultat ->
+            if (!ouvert && resultat.hasVisualOverflow) peutReduire = true
+        },
+    )
+
+    if (peutReduire) {
+        TextButton(
+            onClick = { ouvert = !ouvert },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+        ) {
+            Text(if (ouvert) "Réduire" else "Lire la suite")
+        }
+    }
+}
+
+private fun construireTexteRcp(blocs: List<Bloc>, titreSection: String): AnnotatedString =
+    buildAnnotatedString {
+        val affiches = blocs.filterNot { bloc ->
+            bloc is Bloc.SousTitre &&
+                bloc.texte.trim().equals(titreSection.trim(), ignoreCase = true)
+        }
+        affiches.forEachIndexed { index, bloc ->
+            val precedent = affiches.getOrNull(index - 1)
+            if (index > 0) {
+                append(
+                    when {
+                        bloc is Bloc.SousTitre -> "\n\n"
+                        precedent is Bloc.SousTitre -> "\n"
+                        precedent is Bloc.Puce && bloc is Bloc.Puce -> "\n"
+                        else -> "\n\n"
+                    }
+                )
+            }
+            when (bloc) {
+                is Bloc.SousTitre -> withStyle(
+                    SpanStyle(fontWeight = FontWeight.SemiBold)
+                ) {
+                    append(bloc.texte)
+                }
+
+                is Bloc.Paragraphe -> append(bloc.texte)
+
+                is Bloc.Puce -> withStyle(
+                    ParagraphStyle(
+                        textIndent = TextIndent(firstLine = 8.sp, restLine = 22.sp)
+                    )
+                ) {
+                    append("•  ")
+                    append(bloc.texte)
+                }
+            }
+        }
+    }
+
+@Composable
+private fun BandeauDejaDansArmoire(deja: DansBibliotheque) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    "Déjà dans ton armoire · péremption " +
+                        formaterPeremption(deja.peremption),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    if (deja.quantite > 1) {
+                        "${deja.quantite} boîtes enregistrées"
+                    } else {
+                        "1 boîte enregistrée"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageFicheAbsente() {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+            Icon(
+                Icons.Filled.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    "Fiche détaillée non publiée par l'ANSM",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Les indications et la posologie ne figurent pas dans la base " +
+                        "publique pour ce médicament. La notice officielle reste " +
+                        "accessible en bas de l'écran.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlocComposition(med: Medicament) {
+    Column(Modifier.fillMaxWidth()) {
+        Text("Composition", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        med.composition.forEach { composant ->
+            val ligne = listOfNotNull(
+                composant.substance,
+                composant.dosage,
+            ).joinToString(" — ")
+            if (ligne.isNotBlank()) {
+                Text(
+                    "•  $ligne",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlocPresentations(med: Medicament) {
+    Column(Modifier.fillMaxWidth()) {
+        Text("Présentations", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        med.presentations.forEach { presentation ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp),
+            ) {
+                Row(
+                    Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            presentation.libelle ?: "Présentation",
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                        )
+                        if (!presentation.cip13.isNullOrBlank()) {
                             Text(
-                                med.denomination,
-                                style = MaterialTheme.typography.headlineSmall,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                listOfNotNull(med.forme, med.voie)
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(" · "),
-                                style = MaterialTheme.typography.bodyMedium,
+                                "CIP13 ${presentation.cip13}",
+                                fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                BadgeOrdonnance(med.sansOrdonnance)
-                                if (!med.conditionPrescription.isNullOrBlank()) {
-                                    Badge(
-                                        med.conditionPrescription!!,
-                                        Semantique.BleuFond,
-                                        Semantique.BleuTexte,
-                                    )
-                                }
-                                if (!med.surveillance.isNullOrBlank() &&
-                                    med.surveillance != "Non"
-                                ) {
-                                    Badge(
-                                        "Surveillance : ${med.surveillance}",
-                                        Semantique.OrangeFond,
-                                        Semantique.OrangeTexte,
-                                    )
-                                }
-                            }
-                        }
-
-                        med.dansBibliotheque?.let { deja ->
-                            item {
-                                Spacer(Modifier.height(14.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text(
-                                                "Déjà dans ton armoire · péremption " +
-                                                    formaterPeremption(deja.peremption),
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Text(
-                                                if (deja.quantite > 1) {
-                                                    "${deja.quantite} boîtes enregistrées"
-                                                } else {
-                                                    "1 boîte enregistrée"
-                                                },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            Spacer(Modifier.height(16.dp))
-                            Button(
-                                onClick = {
-                                    erreurAjout = null
-                                    dialogue = true
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Ajouter à mon armoire")
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    val url = med.noticeUrl
-                                    if (url.isNullOrBlank()) {
-                                        scope.launch {
-                                            snackbar.showSnackbar("Aucune notice disponible.")
-                                        }
-                                    } else {
-                                        try {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                            )
-                                        } catch (e: ActivityNotFoundException) {
-                                            scope.launch {
-                                                snackbar.showSnackbar("Aucun navigateur trouvé.")
-                                            }
-                                        }
-                                    }
-                                },
-                                enabled = !med.noticeUrl.isNullOrBlank(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.OpenInNew, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Voir la notice")
-                            }
-                        }
-
-                        if (!med.ficheDisponible) {
-                            item {
-                                Spacer(Modifier.height(12.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Info,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text(
-                                                "Fiche détaillée non publiée par l'ANSM",
-                                                style = MaterialTheme.typography.titleMedium,
-                                            )
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                "Les indications et la posologie ne figurent pas " +
-                                                    "dans la base publique pour ce médicament. " +
-                                                    "La notice officielle reste accessible ci-dessus.",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        med.indications?.let { texte ->
-                            item {
-                                SectionTitre("Indications")
-                                Text(texte, style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-
-                        med.posologie?.let { texte ->
-                            item {
-                                SectionTitre("Posologie")
-                                Text(texte, style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-
-                        if (med.composition.isNotEmpty()) {
-                            item {
-                                SectionTitre("Composition")
-                                med.composition.forEach { c ->
-                                    val ligne = listOfNotNull(
-                                        c.substance,
-                                        c.dosage,
-                                    ).joinToString(" — ")
-                                    if (ligne.isNotBlank()) {
-                                        Text(
-                                            "• $ligne",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.padding(vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (med.presentations.isNotEmpty()) {
-                            item {
-                                SectionTitre("Présentations")
-                                med.presentations.forEach { p ->
-                                    Card(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                    ) {
-                                        Row(
-                                            Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    p.libelle ?: "Présentation",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                )
-                                                if (!p.cip13.isNullOrBlank()) {
-                                                    Text(
-                                                        "CIP13 ${p.cip13}",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                }
-                                            }
-                                            p.prix?.let {
-                                                Text(
-                                                    String.format(Locale.FRANCE, "%.2f €", it),
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        med.titulaire?.let { titulaire ->
-                            item {
-                                Spacer(Modifier.height(20.dp))
-                                Text(
-                                    "Titulaire : $titulaire",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
-
-                    if (dialogue) {
-                        DialoguePeremption(
-                            enCours = enregistrement,
-                            erreur = erreurAjout,
-                            onAnnuler = { if (!enregistrement) dialogue = false },
-                            onValider = { peremption ->
-                                enregistrement = true
-                                erreurAjout = null
-                                scope.launch {
-                                    try {
-                                        store.ajouterBoite(codeEffectif, peremption)
-                                        medicament = med.copy(
-                                            dansBibliotheque = DansBibliotheque(1, peremption)
-                                        )
-                                        dialogue = false
-                                        snackbar.showSnackbar(
-                                            "Boîte ajoutée · péremption ${formaterPeremption(peremption)}"
-                                        )
-                                    } catch (e: ArmoireException) {
-                                        erreurAjout = e.message
-                                    } catch (e: Exception) {
-                                        erreurAjout = "Ajout impossible : ${e.message ?: "erreur inconnue"}"
-                                    } finally {
-                                        enregistrement = false
-                                    }
-                                }
-                            },
+                    presentation.prix?.let { prix ->
+                        Text(
+                            String.format(Locale.FRANCE, "%.2f €", prix),
+                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }
@@ -407,6 +610,8 @@ fun FicheScreen(
         }
     }
 }
+
+// ---------------------------------------------------------------- dialogue
 
 /**
  * Sélecteur mois / année (deux menus), au lieu d'un DatePicker qui imposerait

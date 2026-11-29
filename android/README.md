@@ -38,9 +38,13 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
    puis repli Open Food Facts (produit non médicamenteux) ou ajout manuel.
    Deux boutons complètent le scan : **« Photo de la boîte »** (capture CameraX)
    et **« Choisir une image »** (galerie), avec OCR ML Kit hors ligne.
-2. **Fiche** — nom, forme, badges d'ordonnance, indications, posologie, notice
-   officielle, ajout à l'armoire avec sélecteur mois/année. Si l'ANSM ne publie
-   pas de fiche : « Fiche détaillée non publiée par l'ANSM ».
+2. **Fiche** — nom en 22 sp, forme et dosage, badge d'ordonnance, deux cartes
+   « À quoi ça sert » (indications) et « Posologie » avec trait vertical coloré.
+   Le texte RCP est mis en forme (puces, sous-titres, libellés) sans jamais
+   perdre ni tronquer un mot ; repli à 8 lignes avec « Lire la suite » quand la
+   rubrique est longue, texte intégral en un geste. Barre d'actions fixe en bas :
+   « Voir la notice » et « Ajouter à mon armoire ». Si l'ANSM ne publie pas de
+   fiche : « Fiche détaillée non publiée par l'ANSM ».
 3. **Recherche** — nom (ET entre les mots), symptôme via `mots_cles`, expressions
    courantes traduites (« brûlures d'estomac » → pyrosis reflux), filtre
    « sans ordonnance uniquement », extraits avec le terme en gras.
