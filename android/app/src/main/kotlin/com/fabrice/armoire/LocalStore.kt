@@ -453,6 +453,38 @@ class LocalStore(private val context: Context) {
         AddedBoite(id.toInt(), cisFinal, cip13, peremption)
     }
 
+    /**
+     * Ajout d'un produit hors base médicament (Open Food Facts ou saisie
+     * manuelle) : `cis` reste NULL, seul le libellé est conservé.
+     */
+    suspend fun ajouterHorsBase(
+        libelle: String,
+        code: String?,
+        peremption: String,
+        quantite: Int = 1,
+        note: String? = null,
+    ): AddedBoite = withContext(Dispatchers.IO) {
+        val nom = libelle.trim()
+        if (nom.isBlank()) {
+            throw ArmoireException(400, "Le nom du produit est obligatoire.")
+        }
+        if (!Regex("\\d{4}-\\d{2}").matches(peremption)) {
+            throw ArmoireException(400, "Péremption attendue au format AAAA-MM")
+        }
+        val codePropre = code?.filter { it.isDigit() }?.takeIf { it.isNotBlank() }
+        val db = assurerBase()
+        val valeurs = ContentValues().apply {
+            putNull("cis")
+            put("cip13", codePropre)
+            put("libelle", nom)
+            put("peremption", peremption)
+            put("quantite", quantite)
+            put("note", note)
+        }
+        val id = db.insertOrThrow("boite", null, valeurs)
+        AddedBoite(id.toInt(), null, codePropre, peremption)
+    }
+
     suspend fun supprimerBoite(id: Int): Unit = withContext(Dispatchers.IO) {
         val db = assurerBase()
         val supprimees = db.delete("boite", "id=?", arrayOf(id.toString()))

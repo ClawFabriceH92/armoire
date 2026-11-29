@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -29,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +59,10 @@ fun LibraryScreen(
     var erreur by remember { mutableStateOf<String?>(null) }
     var aSupprimer by remember { mutableStateOf<Boite?>(null) }
     var suppressionEnCours by remember { mutableStateOf(false) }
+    var dialogueManuel by remember { mutableStateOf(false) }
+    var ajoutEnCours by remember { mutableStateOf(false) }
+    var erreurAjout by remember { mutableStateOf<String?>(null) }
+    var boiteHorsBase by remember { mutableStateOf<Boite?>(null) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -105,8 +111,36 @@ fun LibraryScreen(
             IconButton(onClick = { charger() }, enabled = !chargement) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Rafraîchir")
             }
-            IconButton(onClick = onAllerScanner) {
-                Icon(Icons.Filled.Add, contentDescription = "Scanner une boîte")
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onAllerScanner,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    Icons.Filled.QrCodeScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Scanner")
+            }
+            OutlinedButton(
+                onClick = {
+                    erreurAjout = null
+                    dialogueManuel = true
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("+ Ajouter")
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -122,10 +156,19 @@ fun LibraryScreen(
                 message = "Scanne une boîte de médicament ou cherche-la par son nom " +
                     "pour suivre sa péremption ici.",
                 action = {
-                    Button(onClick = onAllerScanner) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Scanner une boîte")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Button(onClick = onAllerScanner) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scanner une boîte")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = {
+                            erreurAjout = null
+                            dialogueManuel = true
+                        }) {
+                            Text("Ajouter manuellement")
+                        }
                     }
                 },
             )
@@ -140,11 +183,7 @@ fun LibraryScreen(
                         onClick = {
                             val cis = boite.cis
                             if (cis.isNullOrBlank()) {
-                                Toast.makeText(
-                                    context,
-                                    "Fiche indisponible pour cette boîte.",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                                boiteHorsBase = boite
                             } else {
                                 onOuvrirFiche(cis, boite.cip13)
                             }
@@ -220,6 +259,66 @@ fun LibraryScreen(
             },
         )
     }
+
+    if (dialogueManuel) {
+        DialogueAjoutManuel(
+            titre = "Ajouter un produit",
+            codeInitial = null,
+            codeModifiable = true,
+            enCours = ajoutEnCours,
+            erreur = erreurAjout,
+            onAnnuler = { if (!ajoutEnCours) dialogueManuel = false },
+            onValider = { nom, code, peremption ->
+                ajoutEnCours = true
+                erreurAjout = null
+                scope.launch {
+                    try {
+                        store.ajouterHorsBase(
+                            libelle = nom,
+                            code = code,
+                            peremption = peremption,
+                        )
+                        dialogueManuel = false
+                        charger()
+                        Toast.makeText(
+                            context,
+                            "Produit ajouté à ton armoire.",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } catch (e: Exception) {
+                        erreurAjout = e.message ?: "Ajout impossible."
+                    } finally {
+                        ajoutEnCours = false
+                    }
+                }
+            },
+        )
+    }
+
+    boiteHorsBase?.let { boite ->
+        AlertDialog(
+            onDismissRequest = { boiteHorsBase = null },
+            title = { Text("Produit hors base médicament") },
+            text = {
+                Column {
+                    Text(
+                        boite.denomination,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Ce produit a été ajouté manuellement ou depuis Open Food Facts. " +
+                            "Aucune fiche médicament n'est disponible.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { boiteHorsBase = null }) { Text("Fermer") }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -264,7 +363,13 @@ private fun CarteBoite(
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Badge(libelleStatut(boite.statut), fond, texte)
-                    if (!boite.surOrdonnance) {
+                    if (boite.cis.isNullOrBlank()) {
+                        Badge(
+                            "Hors BDPM",
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (!boite.surOrdonnance) {
                         Badge("Sans ordonnance", Semantique.VertFond, Semantique.VertTexte)
                     }
                 }

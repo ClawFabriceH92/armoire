@@ -3,9 +3,10 @@
 Scanner le code-barres d'une boîte de médicament, consulter sa fiche (indications,
 posologie, notice) et suivre les péremptions de l'armoire personnelle.
 
-**Application 100 % autonome** : la base des médicaments est embarquée dans l'APK.
-Aucun serveur, aucune clé API, aucune connexion nécessaire pour scanner, consulter
-ou gérer l'armoire. Seule la vérification de mise à jour utilise Internet.
+**Application 100 % autonome pour les médicaments** : la base BDPM est embarquée
+dans l'APK. Aucun serveur, aucune clé API. Internet n'est utilisé que pour la
+vérification de mise à jour et, si un code scanné n'est pas un médicament, pour
+le repli Open Food Facts.
 
 - Package : `com.fabrice.armoire`
 - minSdk 26 · compileSdk/targetSdk 35 · Kotlin + Jetpack Compose (Material 3)
@@ -32,7 +33,8 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
 ## Écrans
 
 1. **Scan** — aperçu CameraX plein cadre, code-barres EAN-13 / EAN-8 / CODE-128,
-   cadre de visée, torche, messages explicites (produit absent).
+   cadre de visée, torche. Si le code n'est pas un médicament : message neutre
+   puis repli Open Food Facts (produit non médicamenteux) ou ajout manuel.
 2. **Fiche** — nom, forme, badges d'ordonnance, indications, posologie, notice
    officielle, ajout à l'armoire avec sélecteur mois/année. Si l'ANSM ne publie
    pas de fiche : « Fiche détaillée non publiée par l'ANSM ».
@@ -40,9 +42,24 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
    courantes traduites (« brûlures d'estomac » → pyrosis reflux), filtre
    « sans ordonnance uniquement », extraits avec le terme en gras.
 4. **Armoire** — boîtes triées par péremption, couleurs (périmé / < 2 mois / valide),
-   appui long pour retirer après confirmation.
+   appui long pour retirer après confirmation. Bouton « + Ajouter » pour un
+   produit hors base (parapharmacie, vétérinaire, boîte étrangère) : nom
+   obligatoire, code facultatif, péremption obligatoire. Les boîtes sans CIS
+   affichent leur libellé et le badge « Hors BDPM ».
 5. **Réglages** — version, source des données (BDPM/ANSM), vérification des mises
    à jour, mention « Données embarquées, aucune connexion nécessaire ».
+
+## Repli Open Food Facts
+
+Uniquement lorsqu'un code scanné est absent de la base médicament, l'application
+interroge `https://world.openfoodfacts.org/api/v2/product/{code}.json`
+(User-Agent `Armoire/2.1 (Android)`, timeout 5 s). Si le produit existe, une carte
+affiche nom, marque, quantité, le badge « Complément alimentaire ou produit non
+médicamenteux » et le bandeau **« Donnée non issue de la BDPM »**. L'ajout crée
+une boîte avec `cis = NULL`, `cip13 = code`, `libelle = "<nom> <marque>"`.
+
+Si le produit est inconnu ou si le réseau échoue : « Produit non référencé » avec
+« Réessayer » et « Ajouter manuellement » (nom libre + mois/année).
 
 ## Compiler
 

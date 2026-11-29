@@ -77,6 +77,7 @@ import kotlin.math.min
 fun ScanScreen(
     store: LocalStore,
     onTrouve: (Medicament, String) -> Unit,
+    onNonMedicament: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var permission by remember {
@@ -106,10 +107,11 @@ fun ScanScreen(
                     val medicament = store.ficheParCode(code)
                     onTrouve(medicament, code)
                 } catch (e: ArmoireException) {
-                    erreur = if (e.code == 404) {
-                        "Produit absent de la base (code $code). Vérifie qu'il s'agit bien d'une boîte de médicament."
+                    if (e.code == 404) {
+                        // Repli produit non médicamenteux (Open Food Facts).
+                        onNonMedicament(code)
                     } else {
-                        e.message
+                        erreur = e.message
                     }
                 } catch (e: Exception) {
                     erreur = "Recherche impossible : ${e.message ?: "erreur inconnue"}"

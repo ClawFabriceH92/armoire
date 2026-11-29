@@ -105,6 +105,7 @@ private fun ArmoireRoot() {
     var ficheCis by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheCode by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheInitiale by remember { mutableStateOf<Medicament?>(null) }
+    var codeHorsBase by rememberSaveable { mutableStateOf<String?>(null) }
 
     var miseAJour by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var telechargement by remember { mutableStateOf(false) }
@@ -145,6 +146,20 @@ private fun ArmoireRoot() {
                 ficheCis = null
                 ficheCode = null
                 ficheInitiale = null
+            },
+        )
+        return
+    }
+
+    val produitOuvert = codeHorsBase
+    if (produitOuvert != null) {
+        ProduitScreen(
+            store = store,
+            code = produitOuvert,
+            onRetour = { codeHorsBase = null },
+            onAjoute = {
+                codeHorsBase = null
+                onglet = 2
             },
         )
         return
@@ -208,6 +223,7 @@ private fun ArmoireRoot() {
                         ficheCis = medicament.cis
                         ficheCode = code
                     },
+                    onNonMedicament = { code -> codeHorsBase = code },
                 )
 
                 1 -> SearchScreen(
