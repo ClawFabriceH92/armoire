@@ -1,0 +1,6 @@
+venv/
+data/raw/
+data/*.db
+__pycache__/
+*.pyc
+*.log
