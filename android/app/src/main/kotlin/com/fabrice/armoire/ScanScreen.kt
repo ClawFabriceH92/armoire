@@ -7,19 +7,24 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,11 +40,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +77,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
@@ -78,6 +88,7 @@ fun ScanScreen(
     store: LocalStore,
     onTrouve: (Medicament, String) -> Unit,
     onNonMedicament: (String) -> Unit,
+    onTexteReconnu: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var permission by remember {
@@ -96,10 +107,46 @@ fun ScanScreen(
 
     var chargement by remember { mutableStateOf(false) }
     var erreur by remember { mutableStateOf<String?>(null) }
+    var ocrEnCours by remember { mutableStateOf(false) }
+    var erreurOcr by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    fun lancerOcr(source: suspend () -> String) {
+        if (ocrEnCours) return
+        ocrEnCours = true
+        erreurOcr = null
+        scope.launch {
+            try {
+                val texte = source()
+                if (texte.isBlank()) {
+                    erreurOcr = "Aucun texte lisible sur cette image. " +
+                        "Cadre la face avant de la boîte et réessaie."
+                } else {
+                    onTexteReconnu(texte)
+                }
+            } catch (e: Exception) {
+                erreurOcr = "Lecture du texte impossible : ${e.message ?: "erreur inconnue"}"
+            } finally {
+                ocrEnCours = false
+            }
+        }
+    }
+
+    val galerie = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            lancerOcr { OcrBoite.reconnaitreUri(context, uri) }
+        }
+    }
+    val choisirImage: () -> Unit = {
+        galerie.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
     val onCode: (String) -> Unit = { code ->
-        if (!chargement) {
+        if (!chargement && !ocrEnCours) {
             chargement = true
             erreur = null
             scope.launch {
@@ -134,12 +181,23 @@ fun ScanScreen(
                 icone = Icons.Filled.CameraAlt,
                 titre = "Caméra non autorisée",
                 message = "Armoire a besoin de la caméra pour lire le code-barres de la boîte. " +
-                    "Aucune image n'est envoyée : la lecture se fait sur le téléphone.",
+                    "Aucune image n'est envoyée : la lecture se fait sur le téléphone. " +
+                    "Tu peux aussi choisir une image existante, sans caméra.",
                 action = {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Button(onClick = {
                             lanceurPermission.launch(Manifest.permission.CAMERA)
                         }) { Text("Autoriser la caméra") }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { choisirImage() }) {
+                            Icon(
+                                Icons.Filled.PhotoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Choisir une image")
+                        }
                         TextButton(onClick = {
                             val intent = Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -174,6 +232,7 @@ fun ScanScreen(
     }
 
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var erreurCamera by remember { mutableStateOf<String?>(null) }
     var torche by remember { mutableStateOf(false) }
 
@@ -189,12 +248,17 @@ fun ScanScreen(
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 analysis.setAnalyzer(executor, analyseur)
+                val capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
+                imageCapture = capture
                 provider.unbindAll()
                 camera = provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
                     analysis,
+                    capture,
                 )
             } catch (e: Exception) {
                 erreurCamera = "Caméra indisponible : ${e.message ?: "erreur inconnue"}"
@@ -212,6 +276,49 @@ fun ScanScreen(
 
     LaunchedEffect(torche, camera) {
         runCatching { camera?.cameraControl?.enableTorch(torche) }
+    }
+
+    fun prendrePhoto() {
+        val capture = imageCapture
+        if (capture == null) {
+            erreurOcr = "Caméra indisponible : impossible de prendre la photo."
+            return
+        }
+        if (ocrEnCours) return
+        val fichier = File(context.cacheDir, "photo_boite_${System.currentTimeMillis()}.jpg")
+        val options = ImageCapture.OutputFileOptions.Builder(fichier).build()
+        ocrEnCours = true
+        erreurOcr = null
+        capture.takePicture(
+            options,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    scope.launch {
+                        try {
+                            val texte = OcrBoite.reconnaitreFichier(fichier)
+                            if (texte.isBlank()) {
+                                erreurOcr = "Aucun texte lisible sur cette photo. " +
+                                    "Cadre la face avant de la boîte et réessaie."
+                            } else {
+                                onTexteReconnu(texte)
+                            }
+                        } catch (e: Exception) {
+                            erreurOcr = "Lecture du texte impossible : " +
+                                (e.message ?: "erreur inconnue")
+                        } finally {
+                            ocrEnCours = false
+                            fichier.delete()
+                        }
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    ocrEnCours = false
+                    erreurOcr = "Photo impossible : ${exception.message ?: "erreur caméra"}"
+                }
+            },
+        )
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -302,7 +409,7 @@ fun ScanScreen(
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val messageErreur = erreur ?: erreurCamera
+            val messageErreur = erreur ?: erreurCamera ?: erreurOcr
             if (messageErreur != null) {
                 Surface(
                     color = Color(0xFF3B0A0A).copy(alpha = 0.92f),
@@ -322,6 +429,7 @@ fun ScanScreen(
                         TextButton(onClick = {
                             erreur = null
                             erreurCamera = null
+                            erreurOcr = null
                         }) {
                             Text("Fermer", color = Color.White)
                         }
@@ -329,6 +437,43 @@ fun ScanScreen(
                 }
                 Spacer(Modifier.height(10.dp))
             }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { prendrePhoto() },
+                    enabled = !chargement && !ocrEnCours,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.PhotoCamera,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Photo de la boîte", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { choisirImage() },
+                    enabled = !chargement && !ocrEnCours,
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, Color.White),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Choisir une image", maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
 
             Surface(
                 color = Color.Black.copy(alpha = 0.58f),
@@ -340,13 +485,18 @@ fun ScanScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        if (chargement) "Recherche du médicament…" else "Vise le code-barres de la boîte",
+                        when {
+                            ocrEnCours -> "Lecture du texte…"
+                            chargement -> "Recherche du médicament…"
+                            else -> "Vise le code-barres de la boîte"
+                        },
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "EAN-13 · EAN-8 · CODE-128 — la lecture est locale et gratuite.",
+                        "EAN-13 · EAN-8 · CODE-128 — ou photographie la face avant : " +
+                            "tout est lu sur le téléphone.",
                         color = Color.White.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -354,14 +504,22 @@ fun ScanScreen(
             }
         }
 
-        if (chargement) {
+        if (chargement || ocrEnCours) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(color = Color.White)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Color.White)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (ocrEnCours) "Lecture du texte…" else "Recherche du médicament…",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
     }

@@ -363,6 +363,92 @@ class LocalStore(private val context: Context) {
         }
     }
 
+    // ------------------------------------------------------------ OCR photo
+
+    /**
+     * Retrouve les médicaments les plus probables à partir du texte OCR d'une
+     * photo de boîte. Aucun réseau : tout se fait sur la base embarquée.
+     */
+    suspend fun rechercherParTexte(texte: String, limite: Int = 3): List<CorrespondanceOcr> =
+        withContext(Dispatchers.IO) {
+            val db = assurerBase()
+            val mots = normaliser(texte)
+                .split(" ")
+                .filter { it.length >= 4 && it !in STOPWORDS && it !in BRUIT_OCR }
+                .distinct()
+                .take(60)
+            if (mots.isEmpty()) return@withContext emptyList()
+
+            data class Candidat(
+                val denomination: String,
+                val forme: String?,
+                val mots: MutableSet<String> = mutableSetOf(),
+            )
+
+            val candidats = HashMap<String, Candidat>()
+            for (mot in mots) {
+                db.rawQuery(
+                    "SELECT cis, denomination, forme FROM medicament WHERE nom_normalise LIKE ?",
+                    arrayOf("%$mot%"),
+                ).use { curseur ->
+                    while (curseur.moveToNext()) {
+                        val cis = curseur.getString(0)
+                        val candidat = candidats.getOrPut(cis) {
+                            Candidat(
+                                denomination = curseur.getString(1) ?: "Médicament",
+                                forme = curseur.stringOrNull(2),
+                            )
+                        }
+                        candidat.mots.add(mot)
+                    }
+                }
+            }
+            if (candidats.isEmpty()) return@withContext emptyList()
+
+            val meilleurScoreNom = candidats.values.maxOf { it.mots.size }
+            val formesOcr = mots.filter { it in FORMES_OCR }.toSet()
+
+            candidats.entries
+                .filter { it.value.mots.size == meilleurScoreNom }
+                .sortedBy { it.value.denomination }
+                .take(300)
+                .map { (cis, candidat) ->
+                    val motsComposition = mutableSetOf<String>()
+                    db.rawQuery(
+                        "SELECT substance FROM composition WHERE cis=?",
+                        arrayOf(cis),
+                    ).use { curseur ->
+                        while (curseur.moveToNext()) {
+                            val substance = normaliser(curseur.getString(0) ?: "")
+                            if (substance.isNotBlank()) {
+                                for (mot in mots) {
+                                    if (substance.contains(mot)) motsComposition.add(mot)
+                                }
+                            }
+                        }
+                    }
+                    val formeReconnue = formesOcr.any { forme ->
+                        normaliser(candidat.forme ?: "").contains(forme)
+                    }
+                    CorrespondanceOcr(
+                        cis = cis,
+                        denomination = candidat.denomination,
+                        forme = candidat.forme,
+                        motsTrouves = (candidat.mots + motsComposition).sorted(),
+                        motsTotal = mots.size,
+                        score = candidat.mots.size * 10 +
+                            motsComposition.size * 3 +
+                            if (formeReconnue) 5 else 0,
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<CorrespondanceOcr> { it.score }
+                        .thenByDescending { it.motsTrouves.size }
+                        .thenBy { it.denomination }
+                )
+                .take(limite)
+        }
+
     // ------------------------------------------------------------ armoire
 
     suspend fun library(): List<Boite> = withContext(Dispatchers.IO) {
@@ -614,6 +700,20 @@ class LocalStore(private val context: Context) {
             "mon", "ma", "mes", "qui", "que", "quoi", "est", "sont", "suis",
             "mal", "douleur", "douleurs", "probleme", "problemes", "symptome", "symptomes",
             "traitement", "medicament", "medicaments", "contre", "quand", "comment",
+        )
+
+        /** Bruit classique d'une notice ou d'une boîte photographiée. */
+        private val BRUIT_OCR = setOf(
+            "composition", "excipient", "principe", "actif", "boite", "notice",
+            "laboratoire", "france", "paris", "posologie", "voie", "orale",
+            "mg", "g", "pour", "cent", "ml",
+        )
+
+        /** Formes galéniques reconnues dans le texte OCR. */
+        private val FORMES_OCR = setOf(
+            "pommade", "lotion", "creme", "comprime", "gelule", "sirop",
+            "suspension", "suppositoire", "sachet", "collyre", "spray",
+            "poudre", "solution",
         )
 
         /** Mots qui déclenchent la recherche dans les indications (mots_cles). */

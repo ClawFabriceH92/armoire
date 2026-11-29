@@ -106,6 +106,7 @@ private fun ArmoireRoot() {
     var ficheCode by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheInitiale by remember { mutableStateOf<Medicament?>(null) }
     var codeHorsBase by rememberSaveable { mutableStateOf<String?>(null) }
+    var texteOcr by rememberSaveable { mutableStateOf<String?>(null) }
 
     var miseAJour by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var telechargement by remember { mutableStateOf(false) }
@@ -159,6 +160,26 @@ private fun ArmoireRoot() {
             onRetour = { codeHorsBase = null },
             onAjoute = {
                 codeHorsBase = null
+                onglet = 2
+            },
+        )
+        return
+    }
+
+    val texteReconnu = texteOcr
+    if (texteReconnu != null) {
+        CorrespondancesScreen(
+            store = store,
+            texte = texteReconnu,
+            onRetour = { texteOcr = null },
+            onOuvrirFiche = { cis ->
+                texteOcr = null
+                ficheInitiale = null
+                ficheCode = null
+                ficheCis = cis
+            },
+            onAjouter = {
+                texteOcr = null
                 onglet = 2
             },
         )
@@ -224,6 +245,7 @@ private fun ArmoireRoot() {
                         ficheCode = code
                     },
                     onNonMedicament = { code -> codeHorsBase = code },
+                    onTexteReconnu = { texte -> texteOcr = texte },
                 )
 
                 1 -> SearchScreen(

@@ -61,4 +61,14 @@ data class SearchResponse(
     val nombre: Int,
 )
 
+/** Résultat de la reconnaissance de texte sur photo. */
+data class CorrespondanceOcr(
+    val cis: String,
+    val denomination: String,
+    val forme: String?,
+    val motsTrouves: List<String>,
+    val motsTotal: Int,
+    val score: Int,
+)
+
 data class AddedBoite(val id: Int, val cis: String?, val cip13: String?, val peremption: String)
