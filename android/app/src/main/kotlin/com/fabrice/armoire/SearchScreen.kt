@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
 /** Écran 3 — recherche par nom, substance ou symptôme. */
 @Composable
 fun SearchScreen(
-    api: ArmoireApi,
+    store: LocalStore,
     onOuvrirFiche: (String) -> Unit,
 ) {
     var requete by rememberSaveable { mutableStateOf("") }
@@ -74,11 +74,11 @@ fun SearchScreen(
         erreur = null
         scope.launch {
             try {
-                val reponse = api.search(q, sansOrdonnance)
+                val reponse = store.rechercher(q, sansOrdonnance)
                 resultats = reponse.resultats
                 symptome = reponse.symptome
                 termeCherche = reponse.terme
-            } catch (e: ApiException) {
+            } catch (e: ArmoireException) {
                 erreur = e.message
             } catch (e: Exception) {
                 erreur = "Recherche impossible : ${e.message ?: "erreur inconnue"}"

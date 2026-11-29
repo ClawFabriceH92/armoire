@@ -62,11 +62,45 @@ class MainActivity : ComponentActivity() {
 private fun ArmoireRoot() {
     val context = LocalContext.current
     val app = context.applicationContext as ArmoireApp
-    val prefs = app.prefs
-    val api = app.api
+    val store = app.store
     val scope = rememberCoroutineScope()
 
-    // Ouverture directe sur le scanner : le serveur et la clé ont des valeurs par défaut.
+    // Préparation de la base embarquée (copie de l'asset au premier lancement).
+    var preparee by remember { mutableStateOf(false) }
+    var erreurPreparation by remember { mutableStateOf<String?>(null) }
+    var tentative by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(tentative) {
+        preparee = false
+        erreurPreparation = null
+        try {
+            store.initialiser()
+            preparee = true
+        } catch (e: Exception) {
+            erreurPreparation = e.message ?: "La base de données n'a pas pu être ouverte."
+        }
+    }
+
+    if (!preparee) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(24.dp),
+        ) {
+            if (erreurPreparation == null) {
+                LoadingBox("Préparation de la base…")
+            } else {
+                ErrorPanel(
+                    "Impossible de préparer la base embarquée.\n$erreurPreparation",
+                    onRetry = { tentative++ },
+                )
+            }
+        }
+        return
+    }
+
+    // Première ouverture : onglet Scanner.
     var onglet by rememberSaveable { mutableIntStateOf(0) }
     var ficheCis by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheCode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -103,7 +137,7 @@ private fun ArmoireRoot() {
     val cisOuvert = ficheCis
     if (cisOuvert != null) {
         FicheScreen(
-            api = api,
+            store = store,
             cis = cisOuvert,
             codeScanne = ficheCode,
             initial = ficheInitiale,
@@ -168,18 +202,16 @@ private fun ArmoireRoot() {
         Column(Modifier.fillMaxSize().padding(padding)) {
             when (onglet) {
                 0 -> ScanScreen(
-                    api = api,
-                    configure = prefs.estConfigure,
+                    store = store,
                     onTrouve = { medicament, code ->
                         ficheInitiale = medicament
                         ficheCis = medicament.cis
                         ficheCode = code
                     },
-                    onOuvrirReglages = { onglet = 3 },
                 )
 
                 1 -> SearchScreen(
-                    api = api,
+                    store = store,
                     onOuvrirFiche = { cis ->
                         ficheInitiale = null
                         ficheCode = null
@@ -188,7 +220,7 @@ private fun ArmoireRoot() {
                 )
 
                 2 -> LibraryScreen(
-                    api = api,
+                    store = store,
                     onOuvrirFiche = { cis, code ->
                         ficheInitiale = null
                         ficheCode = code
@@ -197,7 +229,7 @@ private fun ArmoireRoot() {
                     onAllerScanner = { onglet = 0 },
                 )
 
-                else -> SettingsScreen(prefs = prefs, api = api)
+                else -> SettingsScreen()
             }
         }
     }

@@ -57,15 +57,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import org.json.JSONException
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
 /** Écran 2 — fiche du médicament, avec ajout daté à l'armoire. */
 @Composable
 fun FicheScreen(
-    api: ArmoireApi,
+    store: LocalStore,
     cis: String,
     codeScanne: String?,
     initial: Medicament?,
@@ -74,7 +72,6 @@ fun FicheScreen(
     var medicament by remember(cis) { mutableStateOf(initial) }
     var chargement by remember(cis) { mutableStateOf(initial == null) }
     var erreur by remember(cis) { mutableStateOf<String?>(null) }
-    var depuisCache by remember(cis) { mutableStateOf(false) }
     var dialogue by remember { mutableStateOf(false) }
     var enregistrement by remember { mutableStateOf(false) }
     var erreurAjout by remember { mutableStateOf<String?>(null) }
@@ -88,11 +85,9 @@ fun FicheScreen(
         erreur = null
         scope.launch {
             try {
-                val resultat = api.medicament(cis)
-                medicament = resultat.medicament
-                depuisCache = resultat.depuisCache
-            } catch (e: ApiException) {
-                erreur = if (e.status == 404) {
+                medicament = store.ficheParCis(cis)
+            } catch (e: ArmoireException) {
+                erreur = if (e.code == 404) {
                     "Ce médicament est absent de la base."
                 } else {
                     e.message
@@ -173,14 +168,6 @@ fun FicheScreen(
                                         Semantique.OrangeTexte,
                                     )
                                 }
-                            }
-                            if (depuisCache) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    "Hors ligne — fiche lue depuis le cache du téléphone.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
 
@@ -284,13 +271,20 @@ fun FicheScreen(
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            "La fiche détaillée (indications, posologie) n'est pas " +
-                                                "encore disponible pour ce médicament. La notice " +
-                                                "officielle reste accessible ci-dessus.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        Column {
+                                            Text(
+                                                "Fiche détaillée non publiée par l'ANSM",
+                                                style = MaterialTheme.typography.titleMedium,
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                "Les indications et la posologie ne figurent pas " +
+                                                    "dans la base publique pour ce médicament. " +
+                                                    "La notice officielle reste accessible ci-dessus.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -389,7 +383,7 @@ fun FicheScreen(
                                 erreurAjout = null
                                 scope.launch {
                                     try {
-                                        api.ajouterBoite(codeEffectif, peremption)
+                                        store.ajouterBoite(codeEffectif, peremption)
                                         medicament = med.copy(
                                             dansBibliotheque = DansBibliotheque(1, peremption)
                                         )
@@ -397,10 +391,8 @@ fun FicheScreen(
                                         snackbar.showSnackbar(
                                             "Boîte ajoutée · péremption ${formaterPeremption(peremption)}"
                                         )
-                                    } catch (e: ApiException) {
+                                    } catch (e: ArmoireException) {
                                         erreurAjout = e.message
-                                    } catch (e: JSONException) {
-                                        erreurAjout = "Réponse du serveur illisible."
                                     } catch (e: Exception) {
                                         erreurAjout = "Ajout impossible : ${e.message ?: "erreur inconnue"}"
                                     } finally {

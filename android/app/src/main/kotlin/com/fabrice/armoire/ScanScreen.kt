@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -76,10 +75,8 @@ import kotlin.math.min
 /** Écran 1 — scan caméra plein cadre (EAN-13 / EAN-8 / CODE-128). */
 @Composable
 fun ScanScreen(
-    api: ArmoireApi,
-    configure: Boolean,
+    store: LocalStore,
     onTrouve: (Medicament, String) -> Unit,
-    onOuvrirReglages: () -> Unit,
 ) {
     val context = LocalContext.current
     var permission by remember {
@@ -106,17 +103,10 @@ fun ScanScreen(
             erreur = null
             scope.launch {
                 try {
-                    val resultat = api.scan(code)
-                    if (resultat.depuisCache) {
-                        Toast.makeText(
-                            context,
-                            "Hors ligne : fiche lue depuis le cache.",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                    onTrouve(resultat.medicament, code)
-                } catch (e: ApiException) {
-                    erreur = if (e.status == 404) {
+                    val medicament = store.ficheParCode(code)
+                    onTrouve(medicament, code)
+                } catch (e: ArmoireException) {
+                    erreur = if (e.code == 404) {
                         "Produit absent de la base (code $code). Vérifie qu'il s'agit bien d'une boîte de médicament."
                     } else {
                         e.message
@@ -128,26 +118,6 @@ fun ScanScreen(
                 }
             }
         }
-    }
-
-    if (!configure) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            EmptyState(
-                icone = Icons.Filled.CameraAlt,
-                titre = "Avant de scanner",
-                message = "Renseigne l'adresse du serveur et ta clé API dans les Réglages.",
-                action = {
-                    Button(onClick = onOuvrirReglages) { Text("Ouvrir les Réglages") }
-                },
-            )
-        }
-        return
     }
 
     if (!permission) {

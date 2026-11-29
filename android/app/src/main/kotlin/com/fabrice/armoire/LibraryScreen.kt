@@ -48,7 +48,7 @@ import kotlinx.coroutines.launch
 /** Écran 4 — armoire personnelle, triée par péremption. */
 @Composable
 fun LibraryScreen(
-    api: ArmoireApi,
+    store: LocalStore,
     onOuvrirFiche: (String, String?) -> Unit,
     onAllerScanner: () -> Unit,
 ) {
@@ -66,11 +66,11 @@ fun LibraryScreen(
         erreur = null
         scope.launch {
             try {
-                boites = api.library().sortedWith(
+                boites = store.library().sortedWith(
                     compareBy<Boite> { it.peremption.isNullOrBlank() }
                         .thenBy { it.peremption ?: "9999-99" }
                 )
-            } catch (e: ApiException) {
+            } catch (e: ArmoireException) {
                 erreur = e.message
             } catch (e: Exception) {
                 erreur = "Chargement impossible : ${e.message ?: "erreur inconnue"}"
@@ -188,7 +188,7 @@ fun LibraryScreen(
                         suppressionEnCours = true
                         scope.launch {
                             try {
-                                api.supprimerBoite(boite.id)
+                                store.supprimerBoite(boite.id)
                                 boites = boites?.filterNot { it.id == boite.id }
                                 aSupprimer = null
                                 Toast.makeText(
