@@ -24,11 +24,22 @@ class RappelReceiver : BroadcastReceiver() {
 
         when (action) {
             Rappels.ACTION_RAPPEL -> {
-                // Reprogramme le prochain rappel quotidien avant d'afficher.
-                if (!heure.isNullOrBlank()) {
-                    Rappels.programmerProchain(context, boiteId, heure, nom, cis)
+                // Vérifie que le rappel n'a pas été désactivé entre-temps.
+                val resultat = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        if (store(context).rappelActif(boiteId)) {
+                            if (!heure.isNullOrBlank()) {
+                                Rappels.programmerProchain(context, boiteId, heure, nom, cis)
+                            }
+                            Rappels.notifier(context, boiteId, nom, cis, heure)
+                        }
+                    } catch (_: Exception) {
+                        // Base indisponible : pas de notification fantôme.
+                    } finally {
+                        resultat.finish()
+                    }
                 }
-                Rappels.notifier(context, boiteId, nom, cis, heure)
             }
 
             Rappels.ACTION_PRIS -> {

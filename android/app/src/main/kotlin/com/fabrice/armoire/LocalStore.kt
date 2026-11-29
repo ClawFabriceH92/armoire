@@ -840,6 +840,15 @@ class LocalStore(private val context: Context) {
         if (modifiees == 0) throw ArmoireException(404, "Boîte introuvable.")
     }
 
+    /** Vrai si le rappel de cette boîte est encore actif (course avec une désactivation). */
+    suspend fun rappelActif(boiteId: Int): Boolean = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        db.rawQuery(
+            "SELECT rappel_actif FROM boite WHERE id=?",
+            arrayOf(boiteId.toString()),
+        ).use { c -> c.moveToFirst() && c.getInt(0) != 0 }
+    }
+
     /** Boîtes avec un rappel actif, pour la reprogrammation au démarrage. */
     suspend fun rappelsActifs(): List<Boite> =
         library().filter { it.rappelActif && !it.rappelHeure.isNullOrBlank() }
