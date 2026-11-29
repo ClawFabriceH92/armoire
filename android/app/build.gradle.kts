@@ -35,8 +35,13 @@ android {
         applicationId = "com.fabrice.armoire"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.2.0"
+        versionCode = 6
+        versionName = "2.2.1"
+        // Le modèle OCR ML Kit pèse 11 Mo par architecture. On ne livre que arm64-v8a,
+        // qui couvre tous les téléphones Android récents (2018+).
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     if (ksProps != null) {
