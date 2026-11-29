@@ -1,6 +1,13 @@
 package com.fabrice.armoire
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -13,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,18 +29,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,9 +63,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
+import java.util.Locale
 
-/** Écran 4 — armoire personnelle, triée par péremption. */
+/** Écran 4 — armoire personnelle, prises et rappels. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     store: LocalStore,
@@ -63,6 +84,15 @@ fun LibraryScreen(
     var ajoutEnCours by remember { mutableStateOf(false) }
     var erreurAjout by remember { mutableStateOf<String?>(null) }
     var boiteHorsBase by remember { mutableStateOf<Boite?>(null) }
+
+    var boiteRappel by remember { mutableStateOf<Boite?>(null) }
+    var boitePicker by remember { mutableStateOf<Boite?>(null) }
+    var attentePermission by remember { mutableStateOf<Pair<Boite, String>?>(null) }
+    var explicationNotif by remember { mutableStateOf(false) }
+
+    var historiqueBoite by remember { mutableStateOf<Boite?>(null) }
+    var historique by remember { mutableStateOf<List<Prise>?>(null) }
+    var historiqueEnCours by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -83,6 +113,106 @@ fun LibraryScreen(
             } finally {
                 chargement = false
             }
+        }
+    }
+
+    fun enregistrerPrise(boite: Boite) {
+        scope.launch {
+            try {
+                store.enregistrerPrise(boite.id, boite.cis)
+                charger()
+                Toast.makeText(context, "Prise enregistrée.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    e.message ?: "Enregistrement impossible.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
+    fun ouvrirHistorique(boite: Boite) {
+        historiqueBoite = boite
+        historique = null
+        historiqueEnCours = true
+        scope.launch {
+            try {
+                historique = store.historiquePrises(boite.id)
+            } catch (e: Exception) {
+                historique = emptyList()
+                Toast.makeText(context, e.message ?: "Historique indisponible.", Toast.LENGTH_LONG).show()
+            } finally {
+                historiqueEnCours = false
+            }
+        }
+    }
+
+    fun supprimerPrise(prise: Prise) {
+        if (historiqueEnCours) return
+        historiqueEnCours = true
+        scope.launch {
+            try {
+                store.supprimerPrise(prise.id)
+                historique = store.historiquePrises(prise.boiteId)
+                charger()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Suppression impossible.", Toast.LENGTH_LONG).show()
+            } finally {
+                historiqueEnCours = false
+            }
+        }
+    }
+
+    fun desactiverRappel(boite: Boite) {
+        scope.launch {
+            try {
+                store.mettreAJourRappel(boite.id, null, false)
+                Rappels.annuler(context, boite.id)
+                boiteRappel = null
+                charger()
+                Toast.makeText(context, "Rappel désactivé.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Désactivation impossible.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val activerRappel: (Boite, String) -> Unit = { boite, heure ->
+        scope.launch {
+            try {
+                store.mettreAJourRappel(boite.id, heure, true)
+                Rappels.creerCanal(context)
+                Rappels.programmerProchain(context, boite.id, heure, boite.denomination, boite.cis)
+                charger()
+                Toast.makeText(context, "Rappel activé à $heure.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Rappel impossible.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val lanceurNotifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { accordee ->
+        val attente = attentePermission
+        attentePermission = null
+        if (accordee && attente != null) {
+            activerRappel(attente.first, attente.second)
+        } else if (!accordee) {
+            explicationNotif = true
+        }
+    }
+
+    fun demanderRappel(boite: Boite, heure: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            attentePermission = boite to heure
+            lanceurNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            activerRappel(boite, heure)
         }
     }
 
@@ -189,12 +319,18 @@ fun LibraryScreen(
                             }
                         },
                         onLongClick = { aSupprimer = boite },
+                        onJaiPris = { enregistrerPrise(boite) },
+                        onHistorique = { ouvrirHistorique(boite) },
+                        onRappel = {
+                            if (boite.rappelActif) boiteRappel = boite else boitePicker = boite
+                        },
                     )
                 }
                 item {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Appui long sur une boîte pour la retirer de l'armoire.",
+                        "Appui long sur une boîte pour la retirer. " +
+                            "La cloche programme un rappel quotidien.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -203,16 +339,15 @@ fun LibraryScreen(
         }
     }
 
+    // ---------------------------------------------------------- suppression
+
     aSupprimer?.let { boite ->
         AlertDialog(
             onDismissRequest = { if (!suppressionEnCours) aSupprimer = null },
             title = { Text("Retirer cette boîte ?") },
             text = {
                 Column {
-                    Text(
-                        boite.denomination,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(boite.denomination, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Péremption ${formaterPeremption(boite.peremption)}",
@@ -227,6 +362,7 @@ fun LibraryScreen(
                         suppressionEnCours = true
                         scope.launch {
                             try {
+                                Rappels.annuler(context, boite.id)
                                 store.supprimerBoite(boite.id)
                                 boites = boites?.filterNot { it.id == boite.id }
                                 aSupprimer = null
@@ -259,6 +395,139 @@ fun LibraryScreen(
             },
         )
     }
+
+    // ---------------------------------------------------------- rappels
+
+    boiteRappel?.let { boite ->
+        AlertDialog(
+            onDismissRequest = { boiteRappel = null },
+            title = { Text("Rappel de prise") },
+            text = {
+                Text("Rappel actif chaque jour à ${boite.rappelHeure ?: "?"}.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    boitePicker = boite
+                    boiteRappel = null
+                }) { Text("Modifier l'heure") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { desactiverRappel(boite) }) {
+                        Text("Désactiver", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { boiteRappel = null }) { Text("Annuler") }
+                }
+            },
+        )
+    }
+
+    boitePicker?.let { boite ->
+        val (heure, minute) = heureRappel(boite.rappelHeure)
+        val etat = rememberTimePickerState(
+            initialHour = heure,
+            initialMinute = minute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { boitePicker = null },
+            title = { Text("Heure du rappel") },
+            text = {
+                TimePicker(state = etat)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val choisie = String.format(Locale.US, "%02d:%02d", etat.hour, etat.minute)
+                    boitePicker = null
+                    demanderRappel(boite, choisie)
+                }) { Text("Activer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { boitePicker = null }) { Text("Annuler") }
+            },
+        )
+    }
+
+    if (explicationNotif) {
+        AlertDialog(
+            onDismissRequest = { explicationNotif = false },
+            title = { Text("Notifications désactivées") },
+            text = {
+                Text(
+                    "Les rappels de prise ont besoin de l'autorisation d'envoyer des " +
+                        "notifications. Tu peux l'activer dans les réglages Android.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    explicationNotif = false
+                    val intention = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intention) }
+                }) { Text("Ouvrir les réglages") }
+            },
+            dismissButton = {
+                TextButton(onClick = { explicationNotif = false }) { Text("Plus tard") }
+            },
+        )
+    }
+
+    // ---------------------------------------------------------- historique
+
+    historiqueBoite?.let { boite ->
+        AlertDialog(
+            onDismissRequest = { historiqueBoite = null; historique = null },
+            title = { Text("Historique · ${boite.denomination}") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp)) {
+                    val liste = historique
+                    when {
+                        liste == null -> CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(24.dp)
+                                .size(28.dp),
+                        )
+
+                        liste.isEmpty() -> Text("Aucune prise enregistrée.")
+
+                        else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                            items(liste, key = { it.id }) { prise ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        formaterMoment(prise.prisLe),
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    IconButton(
+                                        onClick = { supprimerPrise(prise) },
+                                        enabled = !historiqueEnCours,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "Supprimer cette prise",
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    historiqueBoite = null
+                    historique = null
+                }) { Text("Fermer") }
+            },
+        )
+    }
+
+    // ---------------------------------------------------------- ajout manuel
 
     if (dialogueManuel) {
         DialogueAjoutManuel(
@@ -301,10 +570,7 @@ fun LibraryScreen(
             title = { Text("Produit hors base médicament") },
             text = {
                 Column {
-                    Text(
-                        boite.denomination,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(boite.denomination, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Ce produit a été ajouté manuellement ou depuis Open Food Facts. " +
@@ -327,6 +593,9 @@ private fun CarteBoite(
     boite: Boite,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onJaiPris: () -> Unit,
+    onHistorique: () -> Unit,
+    onRappel: () -> Unit,
 ) {
     val (fond, texte) = when (boite.statut) {
         "perime" -> Semantique.RougeFond to Semantique.RougeTexte
@@ -340,40 +609,104 @@ private fun CarteBoite(
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .width(6.dp)
-                    .height(52.dp)
-                    .background(fond, RoundedCornerShape(3.dp))
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    boite.denomination,
-                    style = MaterialTheme.typography.titleMedium,
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    Modifier
+                        .width(6.dp)
+                        .height(64.dp)
+                        .background(fond, RoundedCornerShape(3.dp))
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        boite.denomination,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Péremption ${formaterPeremption(boite.peremption)}" +
+                            if (boite.quantite > 1) " · ${boite.quantite} boîtes" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Badge(libelleStatut(boite.statut), fond, texte)
+                        if (boite.cis.isNullOrBlank()) {
+                            Badge(
+                                "Hors BDPM",
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (!boite.surOrdonnance) {
+                            Badge("Sans ordonnance", Semantique.VertFond, Semantique.VertTexte)
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = onRappel) {
+                        Icon(
+                            if (boite.rappelActif) Icons.Filled.Notifications
+                            else Icons.Outlined.Notifications,
+                            contentDescription = if (boite.rappelActif) {
+                                "Rappel actif, modifier"
+                            } else {
+                                "Programmer un rappel"
+                            },
+                            tint = if (boite.rappelActif) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!boite.rappelHeure.isNullOrBlank()) {
+                        Text(
+                            boite.rappelHeure,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (boite.rappelActif) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            val derniere = formaterDernierePrise(boite.dernierePrise)
+            if (derniere != null) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "Péremption ${formaterPeremption(boite.peremption)}" +
-                        if (boite.quantite > 1) " · ${boite.quantite} boîtes" else "",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "$derniere · ${formaterPrisesSemaine(boite.prisesSemaine)}",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Badge(libelleStatut(boite.statut), fond, texte)
-                    if (boite.cis.isNullOrBlank()) {
-                        Badge(
-                            "Hors BDPM",
-                            MaterialTheme.colorScheme.surfaceVariant,
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else if (!boite.surOrdonnance) {
-                        Badge("Sans ordonnance", Semantique.VertFond, Semantique.VertTexte)
-                    }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(
+                    onClick = onJaiPris,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("J'ai pris")
+                }
+                Spacer(Modifier.width(4.dp))
+                TextButton(
+                    onClick = onHistorique,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Historique")
                 }
             }
         }
     }
+}
+
+/** "08:30" → (8, 30), avec repli à 08:00. */
+private fun heureRappel(heure: String?): Pair<Int, Int> {
+    val morceaux = heure?.split(":")
+    val h = morceaux?.getOrNull(0)?.toIntOrNull() ?: 8
+    val m = morceaux?.getOrNull(1)?.toIntOrNull() ?: 0
+    return h.coerceIn(0, 23) to m.coerceIn(0, 59)
 }

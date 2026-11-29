@@ -26,7 +26,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -35,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -125,6 +128,18 @@ fun FicheScreen(
         }
     }
 
+    fun enregistrerPrise(boiteId: Int) {
+        scope.launch {
+            try {
+                store.enregistrerPrise(boiteId, medicament?.cis)
+                medicament = store.ficheParCis(cis)
+                snackbar.showSnackbar("Prise enregistrée.")
+            } catch (e: Exception) {
+                snackbar.showSnackbar(e.message ?: "Enregistrement impossible.")
+            }
+        }
+    }
+
     LaunchedEffect(cis) {
         if (initial == null) charger()
     }
@@ -161,7 +176,7 @@ fun FicheScreen(
             when {
                 chargement -> LoadingBox("Chargement de la fiche…")
                 erreur != null -> ErrorPanel(erreur!!, onRetry = { charger() })
-                med != null -> ContenuFiche(med)
+                med != null -> ContenuFiche(med, onJaiPris = { enregistrerPrise(it) })
             }
         }
     }
@@ -180,9 +195,7 @@ fun FicheScreen(
                 scope.launch {
                     try {
                         store.ajouterBoite(codeEffectif, peremption)
-                        medicament = med.copy(
-                            dansBibliotheque = DansBibliotheque(1, peremption)
-                        )
+                        medicament = store.ficheParCis(cis)
                         dialogue = false
                         snackbar.showSnackbar(
                             "Boîte ajoutée · péremption ${formaterPeremption(peremption)}"
@@ -203,7 +216,7 @@ fun FicheScreen(
 // ---------------------------------------------------------------- contenu
 
 @Composable
-private fun ContenuFiche(med: Medicament) {
+private fun ContenuFiche(med: Medicament, onJaiPris: (Int) -> Unit) {
     val indications = med.indications?.takeIf { it.isNotBlank() }
     val posologie = med.posologie?.takeIf { it.isNotBlank() }
 
@@ -214,8 +227,37 @@ private fun ContenuFiche(med: Medicament) {
     ) {
         item { EnTeteFiche(med) }
 
+        if (!med.momentPrise.isNullOrBlank() || !med.doseMax.isNullOrBlank()) {
+            item { CarteEnPratique(med.momentPrise, med.doseMax) }
+        }
+
         med.dansBibliotheque?.let { deja ->
             item { BandeauDejaDansArmoire(deja) }
+            deja.boiteId?.let { boiteId ->
+                item {
+                    FilledTonalButton(
+                        onClick = { onJaiPris(boiteId) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("J'ai pris")
+                    }
+                    val derniere = formaterDernierePrise(deja.dernierePrise)
+                    if (derniere != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "$derniere · ${formaterPrisesSemaine(deja.prisesSemaine)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
 
         if (indications != null) {
@@ -476,6 +518,67 @@ private fun construireTexteRcp(blocs: List<Bloc>, titreSection: String): Annotat
             }
         }
     }
+
+@Composable
+private fun CarteEnPratique(momentPrise: String?, doseMax: String?) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Lightbulb,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "En pratique",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "d'après le RCP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!momentPrise.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Quand",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    momentPrise,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (!doseMax.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Maximum",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    doseMax,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun BandeauDejaDansArmoire(deja: DansBibliotheque) {

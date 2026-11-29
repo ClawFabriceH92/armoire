@@ -2,17 +2,27 @@ package com.fabrice.armoire
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.Normalizer
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 /** Erreur métier locale (code 404 = code/fiche inconnu, 400 = date invalide). */
 class ArmoireException(val code: Int, override val message: String) : Exception(message)
+
+/** Migration v1 → v2 impossible : l'ancienne base est conservée intacte. */
+class MigrationException(override val message: String) : Exception(message)
 
 /**
  * Accès 100 % local à la base embarquée.
@@ -36,19 +46,28 @@ class LocalStore(private val context: Context) {
     private fun assurerBase(): SQLiteDatabase {
         base?.let { if (it.isOpen) return it }
         val cible = context.getDatabasePath(NOM_BASE)
-        if (!cible.exists() || cible.length() < TAILLE_MINIMALE) {
-            cible.parentFile?.mkdirs()
-            val temporaire = File(cible.path + ".tmp")
-            context.assets.open(NOM_BASE).use { entree ->
-                FileOutputStream(temporaire).use { sortie ->
-                    entree.copyTo(sortie, 64 * 1024)
+        // Migration précédente interrompue (processus tué) : la sauvegarde
+        // v1 est prioritaire pour ne jamais perdre l'armoire.
+        val sauvegarde = File(cible.path + ".v1.bak")
+        if (cible.exists() && sauvegarde.exists()) {
+            val version = runCatching { lireVersion(cible) }.getOrDefault(0)
+            if (version < VERSION_BASE) {
+                runCatching {
+                    Files.move(
+                        sauvegarde.toPath(),
+                        cible.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
                 }
+            } else {
+                // Migration terminée mais sauvegarde non supprimée : inutile.
+                sauvegarde.delete()
             }
-            if (cible.exists()) cible.delete()
-            if (!temporaire.renameTo(cible)) {
-                temporaire.copyTo(cible, overwrite = true)
-                temporaire.delete()
-            }
+        }
+        if (!cible.exists() || cible.length() < TAILLE_MINIMALE) {
+            copierAssetVers(cible)
+        } else if (lireVersion(cible) < VERSION_BASE) {
+            migrerVersV2(cible)
         }
         val ouverte = SQLiteDatabase.openDatabase(
             cible.path,
@@ -58,6 +77,201 @@ class LocalStore(private val context: Context) {
         base = ouverte
         return ouverte
     }
+
+    private fun copierAssetVers(cible: File) {
+        cible.parentFile?.mkdirs()
+        val temporaire = File(cible.path + ".tmp")
+        context.assets.open(NOM_BASE).use { entree ->
+            FileOutputStream(temporaire).use { sortie ->
+                entree.copyTo(sortie, 64 * 1024)
+            }
+        }
+        if (cible.exists()) cible.delete()
+        if (!temporaire.renameTo(cible)) {
+            temporaire.copyTo(cible, overwrite = true)
+            temporaire.delete()
+        }
+    }
+
+    private fun lireVersion(cible: File): Int {
+        val db = SQLiteDatabase.openDatabase(cible.path, null, SQLiteDatabase.OPEN_READONLY)
+        return try {
+            db.version
+        } finally {
+            db.close()
+        }
+    }
+
+    /**
+     * Migration v1 → v2 : export JSON de l'armoire, remplacement par la base
+     * embarquée v2, réimport, puis `user_version = 2`.
+     *
+     * Une sauvegarde de l'ancienne base est conservée jusqu'au succès complet.
+     * En cas d'échec, elle est restaurée : l'armoire de l'utilisateur n'est
+     * jamais perdue. L'erreur est remontée avec un message clair et un bouton
+     * « Réessayer » côté écran de préparation.
+     */
+    private fun migrerVersV2(cible: File) {
+        val exportFichier = File(context.cacheDir, "armoire_migration_v1.json")
+        val sauvegarde = File(cible.path + ".v1.bak")
+        val nouveau = File(cible.path + ".v2.tmp")
+        var remplace = false
+        try {
+            val donnees = exporterV1(cible)
+            exportFichier.writeText(donnees.toString())
+            if (donnees.optJSONArray("boites") == null) {
+                throw IllegalStateException("Export de l'armoire illisible.")
+            }
+
+            cible.copyTo(sauvegarde, overwrite = true)
+
+            context.assets.open(NOM_BASE).use { entree ->
+                FileOutputStream(nouveau).use { sortie ->
+                    entree.copyTo(sortie, 64 * 1024)
+                }
+            }
+            if (nouveau.length() < TAILLE_MINIMALE) {
+                throw IllegalStateException("Copie de la nouvelle base incomplète.")
+            }
+            // La nouvelle base porte user_version=1 tant que le réimport n'est
+            // pas terminé : une coupure brutale permettra de restaurer la
+            // sauvegarde au prochain démarrage.
+            SQLiteDatabase.openDatabase(
+                nouveau.path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE,
+            ).use { baseNeuve ->
+                baseNeuve.version = 1
+            }
+
+            Files.move(
+                nouveau.toPath(),
+                cible.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+            remplace = true
+
+            val db = SQLiteDatabase.openDatabase(
+                cible.path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE,
+            )
+            try {
+                db.beginTransaction()
+                try {
+                    reimporterV1(db, donnees)
+                    db.version = VERSION_BASE
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            } finally {
+                db.close()
+            }
+
+            sauvegarde.delete()
+            exportFichier.delete()
+        } catch (e: Exception) {
+            runCatching {
+                if (sauvegarde.exists()) {
+                    Files.move(
+                        sauvegarde.toPath(),
+                        cible.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+            }
+            if (remplace) nouveau.delete()
+            throw MigrationException(
+                "La migration de votre armoire a échoué. " +
+                    "Vos boîtes et vos prises n'ont pas été modifiées. " +
+                    "Détail : ${e.message ?: "erreur inconnue"}"
+            )
+        } finally {
+            nouveau.delete()
+            exportFichier.delete()
+        }
+    }
+
+    /** Exporte `boite` et, si elle existe, `prise` de l'ancienne base. */
+    private fun exporterV1(cible: File): JSONObject {
+        val db = SQLiteDatabase.openDatabase(cible.path, null, SQLiteDatabase.OPEN_READONLY)
+        return try {
+            JSONObject().apply {
+                put("boites", exporterTable(db, "boite"))
+                put(
+                    "prises",
+                    if (tableExiste(db, "prise")) exporterTable(db, "prise") else JSONArray(),
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun exporterTable(db: SQLiteDatabase, table: String): JSONArray {
+        val lignes = JSONArray()
+        db.rawQuery("SELECT * FROM $table", null).use { curseur ->
+            val colonnes = curseur.columnNames
+            while (curseur.moveToNext()) {
+                val ligne = JSONObject()
+                for (i in colonnes.indices) {
+                    val valeur: Any = when (curseur.getType(i)) {
+                        Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
+                        Cursor.FIELD_TYPE_INTEGER -> curseur.getLong(i)
+                        Cursor.FIELD_TYPE_FLOAT -> curseur.getDouble(i)
+                        else -> curseur.getString(i) ?: JSONObject.NULL
+                    }
+                    ligne.put(colonnes[i], valeur)
+                }
+                lignes.put(ligne)
+            }
+        }
+        return lignes
+    }
+
+    private fun tableExiste(db: SQLiteDatabase, table: String): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            arrayOf(table),
+        ).use { it.moveToFirst() }
+
+    private fun reimporterV1(db: SQLiteDatabase, donnees: JSONObject) {
+        db.delete("boite", null, null)
+        db.delete("prise", null, null)
+        insererTable(db, "boite", donnees.optJSONArray("boites"))
+        insererTable(db, "prise", donnees.optJSONArray("prises"))
+    }
+
+    private fun insererTable(db: SQLiteDatabase, table: String, lignes: JSONArray?) {
+        if (lignes == null) return
+        val colonnes = colonnesTable(db, table)
+        for (i in 0 until lignes.length()) {
+            val ligne = lignes.optJSONObject(i) ?: continue
+            val valeurs = ContentValues()
+            for (cle in ligne.keys()) {
+                if (cle !in colonnes) continue
+                when (val valeur = ligne.opt(cle)) {
+                    null, JSONObject.NULL -> valeurs.putNull(cle)
+                    is Int -> valeurs.put(cle, valeur)
+                    is Long -> valeurs.put(cle, valeur)
+                    is Double -> valeurs.put(cle, valeur)
+                    is Boolean -> valeurs.put(cle, if (valeur) 1 else 0)
+                    else -> valeurs.put(cle, valeur.toString())
+                }
+            }
+            db.insertOrThrow(table, null, valeurs)
+        }
+    }
+
+    private fun colonnesTable(db: SQLiteDatabase, table: String): Set<String> =
+        db.rawQuery("PRAGMA table_info($table)", null).use { curseur ->
+            val colonnes = mutableSetOf<String>()
+            while (curseur.moveToNext()) {
+                colonnes.add(curseur.getString(1))
+            }
+            colonnes
+        }
 
     // ------------------------------------------------------------ fiches
 
@@ -92,7 +306,8 @@ class LocalStore(private val context: Context) {
         val med = db.rawQuery(
             """
             SELECT m.cis, m.denomination, m.forme, m.voie, m.sur_ordonnance,
-                   m.condition_prescription, f.indications, f.posologie, f.source_url
+                   m.condition_prescription, f.indications, f.posologie, f.source_url,
+                   f.moment_prise, f.dose_max
             FROM medicament m
             LEFT JOIN fiche f ON f.cis = m.cis
             WHERE m.cis = ?
@@ -117,6 +332,8 @@ class LocalStore(private val context: Context) {
                 ficheDisponible = !c.stringOrNull(6).isNullOrBlank() ||
                     !c.stringOrNull(7).isNullOrBlank(),
                 dansBibliotheque = null,
+                momentPrise = c.stringOrNull(9),
+                doseMax = c.stringOrNull(10),
             )
         } ?: throw ArmoireException(404, "Ce médicament est absent de la base.")
 
@@ -154,7 +371,37 @@ class LocalStore(private val context: Context) {
             arrayOf(cis),
         ).use { c ->
             if (c.moveToFirst() && c.getInt(0) > 0) {
-                DansBibliotheque(c.getInt(0), c.stringOrNull(1))
+                val boiteId = db.rawQuery(
+                    "SELECT id FROM boite WHERE cis=? " +
+                        "ORDER BY peremption IS NULL, peremption, id LIMIT 1",
+                    arrayOf(cis),
+                ).use { ref -> if (ref.moveToFirst()) ref.getInt(0) else null }
+                val (derniere, semaine) = if (boiteId != null) {
+                    db.rawQuery(
+                        """
+                        SELECT MAX(pris_le),
+                               SUM(CASE WHEN pris_le >= datetime('now','localtime','-7 days')
+                                        THEN 1 ELSE 0 END)
+                        FROM prise WHERE boite_id=?
+                        """.trimIndent(),
+                        arrayOf(boiteId.toString()),
+                    ).use { p ->
+                        if (p.moveToFirst()) {
+                            (p.stringOrNull(0) ?: "") to p.getInt(1)
+                        } else {
+                            "" to 0
+                        }
+                    }
+                } else {
+                    "" to 0
+                }
+                DansBibliotheque(
+                    quantite = c.getInt(0),
+                    peremption = c.stringOrNull(1),
+                    boiteId = boiteId,
+                    dernierePrise = derniere.ifBlank { null },
+                    prisesSemaine = semaine,
+                )
             } else {
                 null
             }
@@ -457,7 +704,11 @@ class LocalStore(private val context: Context) {
             """
             SELECT b.id, b.cis, b.cip13, b.peremption, b.quantite, b.ajoute_le, b.note,
                    COALESCE(m.denomination, b.libelle) AS denomination,
-                   COALESCE(m.sur_ordonnance, 1) AS sur_ordonnance
+                   COALESCE(m.sur_ordonnance, 1) AS sur_ordonnance,
+                   b.rappel_heure, b.rappel_actif,
+                   (SELECT MAX(p.pris_le) FROM prise p WHERE p.boite_id = b.id) AS derniere_prise,
+                   (SELECT COUNT(*) FROM prise p WHERE p.boite_id = b.id
+                      AND p.pris_le >= datetime('now','localtime','-7 days')) AS prises_semaine
             FROM boite b
             LEFT JOIN medicament m ON m.cis = b.cis
             ORDER BY b.peremption IS NULL, b.peremption
@@ -479,6 +730,10 @@ class LocalStore(private val context: Context) {
                         denomination = c.getString(7) ?: "Boîte sans nom",
                         surOrdonnance = c.getInt(8) != 0,
                         statut = statutPeremption(peremption),
+                        rappelHeure = c.stringOrNull(9),
+                        rappelActif = c.getInt(10) != 0,
+                        dernierePrise = c.stringOrNull(11),
+                        prisesSemaine = c.getInt(12),
                     )
                 )
             }
@@ -571,10 +826,86 @@ class LocalStore(private val context: Context) {
         AddedBoite(id.toInt(), null, codePropre, peremption)
     }
 
+    suspend fun mettreAJourRappel(
+        boiteId: Int,
+        heure: String?,
+        actif: Boolean,
+    ): Unit = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        val valeurs = ContentValues().apply {
+            put("rappel_heure", heure)
+            put("rappel_actif", if (actif) 1 else 0)
+        }
+        val modifiees = db.update("boite", valeurs, "id=?", arrayOf(boiteId.toString()))
+        if (modifiees == 0) throw ArmoireException(404, "Boîte introuvable.")
+    }
+
+    /** Boîtes avec un rappel actif, pour la reprogrammation au démarrage. */
+    suspend fun rappelsActifs(): List<Boite> =
+        library().filter { it.rappelActif && !it.rappelHeure.isNullOrBlank() }
+
+    suspend fun enregistrerPrise(boiteId: Int, cis: String? = null): Prise =
+        withContext(Dispatchers.IO) {
+            val db = assurerBase()
+            val cisBoite = db.rawQuery(
+                "SELECT cis FROM boite WHERE id=?",
+                arrayOf(boiteId.toString()),
+            ).use { c ->
+                if (!c.moveToFirst()) {
+                    throw ArmoireException(404, "Boîte introuvable.")
+                }
+                c.stringOrNull(0)
+            }
+            val horodatage = SimpleDateFormat(FORMAT_DATE, Locale.US).format(Date())
+            val valeurs = ContentValues().apply {
+                put("boite_id", boiteId)
+                put("cis", cis ?: cisBoite)
+                put("pris_le", horodatage)
+            }
+            val id = db.insertOrThrow("prise", null, valeurs)
+            Prise(id.toInt(), boiteId, cis ?: cisBoite, horodatage)
+        }
+
+    suspend fun historiquePrises(boiteId: Int, limite: Int = 10): List<Prise> =
+        withContext(Dispatchers.IO) {
+            val db = assurerBase()
+            db.rawQuery(
+                "SELECT id, boite_id, cis, pris_le FROM prise WHERE boite_id=? " +
+                    "ORDER BY pris_le DESC, id DESC LIMIT ?",
+                arrayOf(boiteId.toString(), limite.coerceIn(1, 50).toString()),
+            ).use { c ->
+                val liste = ArrayList<Prise>()
+                while (c.moveToNext()) {
+                    liste.add(
+                        Prise(
+                            id = c.getInt(0),
+                            boiteId = c.getInt(1),
+                            cis = c.stringOrNull(2),
+                            prisLe = c.stringOrNull(3),
+                        )
+                    )
+                }
+                liste
+            }
+        }
+
+    suspend fun supprimerPrise(id: Int): Unit = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        val supprimees = db.delete("prise", "id=?", arrayOf(id.toString()))
+        if (supprimees == 0) throw ArmoireException(404, "Prise introuvable.")
+    }
+
     suspend fun supprimerBoite(id: Int): Unit = withContext(Dispatchers.IO) {
         val db = assurerBase()
-        val supprimees = db.delete("boite", "id=?", arrayOf(id.toString()))
-        if (supprimees == 0) throw ArmoireException(404, "Boîte introuvable.")
+        db.beginTransaction()
+        try {
+            val supprimees = db.delete("boite", "id=?", arrayOf(id.toString()))
+            if (supprimees == 0) throw ArmoireException(404, "Boîte introuvable.")
+            db.delete("prise", "boite_id=?", arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     // ------------------------------------------------------------ outils
@@ -630,6 +961,8 @@ class LocalStore(private val context: Context) {
     companion object {
         private const val NOM_BASE = "armoire.db"
         private const val TAILLE_MINIMALE = 1_000_000L
+        private const val VERSION_BASE = 2
+        private const val FORMAT_DATE = "yyyy-MM-dd HH:mm:ss"
         private const val URL_NOTICE =
             "https://base-donnees-publique.medicaments.gouv.fr/medicament/{cis}/extrait"
 

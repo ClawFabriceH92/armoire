@@ -38,13 +38,14 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
    puis repli Open Food Facts (produit non médicamenteux) ou ajout manuel.
    Deux boutons complètent le scan : **« Photo de la boîte »** (capture CameraX)
    et **« Choisir une image »** (galerie), avec OCR ML Kit hors ligne.
-2. **Fiche** — nom en 22 sp, forme et dosage, badge d'ordonnance, deux cartes
-   « À quoi ça sert » (indications) et « Posologie » avec trait vertical coloré.
-   Le texte RCP est mis en forme (puces, sous-titres, libellés) sans jamais
-   perdre ni tronquer un mot ; repli à 8 lignes avec « Lire la suite » quand la
-   rubrique est longue, texte intégral en un geste. Barre d'actions fixe en bas :
-   « Voir la notice » et « Ajouter à mon armoire ». Si l'ANSM ne publie pas de
-   fiche : « Fiche détaillée non publiée par l'ANSM ».
+2. **Fiche** — nom en 22 sp, forme et dosage, badge d'ordonnance, carte
+   « En pratique » (moment de prise et dose maximale, verbatim du RCP) puis deux
+   cartes « À quoi ça sert » et « Posologie ». Le texte RCP est mis en forme
+   (puces, sous-titres, libellés) sans jamais perdre ni tronquer un mot ; repli à
+   8 lignes avec « Lire la suite » quand la rubrique est longue. Barre d'actions
+   fixe en bas : « Voir la notice » et « Ajouter à mon armoire ». Bouton
+   « J'ai pris » quand le médicament est dans l'armoire, avec dernière prise et
+   compteur de la semaine.
 3. **Recherche** — nom (ET entre les mots), symptôme via `mots_cles`, expressions
    courantes traduites (« brûlures d'estomac » → pyrosis reflux), filtre
    « sans ordonnance uniquement », extraits avec le terme en gras.
@@ -52,7 +53,10 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
    appui long pour retirer après confirmation. Bouton « + Ajouter » pour un
    produit hors base (parapharmacie, vétérinaire, boîte étrangère) : nom
    obligatoire, code facultatif, péremption obligatoire. Les boîtes sans CIS
-   affichent leur libellé et le badge « Hors BDPM ».
+   affichent leur libellé et le badge « Hors BDPM ». Chaque boîte propose
+   « J'ai pris », « Historique » (10 dernières prises, suppression possible) et
+   une cloche de rappel quotidien avec heure ; la cloche est pleine quand le
+   rappel est actif.
 5. **Réglages** — version, source des données (BDPM/ANSM), vérification des mises
    à jour, mention « Données embarquées, aucune connexion nécessaire ».
 
@@ -84,6 +88,25 @@ texte. Le matching se fait sur la base locale :
 L'écran « Correspondances » affiche jusqu'à 3 propositions avec
 « N mots reconnus sur M », les mots trouvés et le texte OCR replié. Aucune fiche
 ne s'ouvre automatiquement : l'utilisateur valide toujours. Aucun appel réseau.
+
+## Journal de prise et rappels
+
+Chaque boîte permet d'enregistrer une prise (« J'ai pris »), de consulter les
+10 dernières prises (avec suppression d'une erreur de saisie) et de programmer
+un rappel quotidien par une cloche + sélecteur d'heure. Les rappels utilisent
+`AlarmManager.setExactAndAllowWhileIdle` (repli `setAndAllowWhileIdle` si
+l'alarme exacte n'est pas autorisée), une notification avec les actions
+« J'ai pris » et « Reporter 15 min », et sont reprogrammés au redémarrage
+(`BOOT_COMPLETED`).
+
+## Migration v1 → v2
+
+À l'ouverture, `PRAGMA user_version` est comparé à 2. Si la base locale est une
+v1, l'application exporte `boite` et `prise` en JSON, remplace la base par
+l'asset v2, réimporte les lignes avec leurs identifiants, puis passe
+`user_version = 2`. Une sauvegarde de l'ancienne base est conservée jusqu'au
+succès ; en cas d'échec elle est restaurée et l'écran de préparation affiche une
+erreur avec « Réessayer ».
 
 ## Compiler
 

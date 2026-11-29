@@ -18,6 +18,8 @@ data class Medicament(
     val composition: List<Composition>,
     val ficheDisponible: Boolean,
     val dansBibliotheque: DansBibliotheque?,
+    val momentPrise: String? = null,
+    val doseMax: String? = null,
 )
 
 data class Presentation(
@@ -29,7 +31,13 @@ data class Presentation(
 
 data class Composition(val substance: String?, val dosage: String?)
 
-data class DansBibliotheque(val quantite: Int, val peremption: String?)
+data class DansBibliotheque(
+    val quantite: Int,
+    val peremption: String?,
+    val boiteId: Int? = null,
+    val dernierePrise: String? = null,
+    val prisesSemaine: Int = 0,
+)
 
 /** Une boîte de l'armoire locale. */
 data class Boite(
@@ -43,6 +51,18 @@ data class Boite(
     val denomination: String,
     val surOrdonnance: Boolean,
     val statut: String,
+    val rappelHeure: String? = null,
+    val rappelActif: Boolean = false,
+    val dernierePrise: String? = null,
+    val prisesSemaine: Int = 0,
+)
+
+/** Une prise enregistrée dans le journal. */
+data class Prise(
+    val id: Int,
+    val boiteId: Int,
+    val cis: String?,
+    val prisLe: String?,
 )
 
 data class SearchResult(

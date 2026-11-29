@@ -1,0 +1,59 @@
+package com.fabrice.armoire
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * Reçoit les alarmes de rappel et les actions de la notification.
+ * « J'ai pris » enregistre une prise sans ouvrir l'application.
+ */
+class RappelReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val boiteId = intent.getIntExtra(Rappels.EXTRA_BOITE_ID, -1)
+        if (boiteId <= 0) return
+        val nom = intent.getStringExtra(Rappels.EXTRA_NOM) ?: "Médicament"
+        val cis = intent.getStringExtra(Rappels.EXTRA_CIS)
+        val heure = intent.getStringExtra(Rappels.EXTRA_HEURE)
+
+        when (action) {
+            Rappels.ACTION_RAPPEL -> {
+                // Reprogramme le prochain rappel quotidien avant d'afficher.
+                if (!heure.isNullOrBlank()) {
+                    Rappels.programmerProchain(context, boiteId, heure, nom, cis)
+                }
+                Rappels.notifier(context, boiteId, nom, cis, heure)
+            }
+
+            Rappels.ACTION_PRIS -> {
+                val resultat = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        store(context).enregistrerPrise(boiteId, cis)
+                    } catch (_: Exception) {
+                        // Boîte supprimée ou base indisponible : rien à faire.
+                    } finally {
+                        NotificationManagerCompat.from(context).cancel(boiteId)
+                        resultat.finish()
+                    }
+                }
+            }
+
+            Rappels.ACTION_REPORTER -> {
+                if (!heure.isNullOrBlank()) {
+                    Rappels.reporter(context, boiteId, heure, nom, cis)
+                }
+                NotificationManagerCompat.from(context).cancel(boiteId)
+            }
+        }
+    }
+
+    private fun store(context: Context): LocalStore =
+        (context.applicationContext as? ArmoireApp)?.store ?: LocalStore(context)
+}

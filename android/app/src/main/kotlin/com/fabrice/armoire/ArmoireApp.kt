@@ -9,5 +9,6 @@ class ArmoireApp : Application() {
     override fun onCreate() {
         super.onCreate()
         store = LocalStore(this)
+        Rappels.creerCanal(this)
     }
 }
