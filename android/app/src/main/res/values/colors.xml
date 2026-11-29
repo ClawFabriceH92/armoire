@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond_clair">#FFFBFF</color>
+    <color name="fond_sombre">#101413</color>
+    <color name="vert_medical">#0F766E</color>
+</resources>

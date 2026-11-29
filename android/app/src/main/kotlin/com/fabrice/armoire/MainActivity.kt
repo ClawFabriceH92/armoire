@@ -1,0 +1,264 @@
+package com.fabrice.armoire
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ArmoireTheme {
+                ArmoireRoot()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArmoireRoot() {
+    val context = LocalContext.current
+    val app = context.applicationContext as ArmoireApp
+    val prefs = app.prefs
+    val api = app.api
+    val scope = rememberCoroutineScope()
+
+    // Première ouverture : sans clé API, on atterrit directement sur les Réglages.
+    var onglet by rememberSaveable { mutableIntStateOf(if (prefs.estConfigure) 0 else 3) }
+    var ficheCis by rememberSaveable { mutableStateOf<String?>(null) }
+    var ficheCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var ficheInitiale by remember { mutableStateOf<Medicament?>(null) }
+
+    var miseAJour by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
+    var telechargement by remember { mutableStateOf(false) }
+
+    // Vérification silencieuse au démarrage.
+    LaunchedEffect(Unit) {
+        val info = UpdateChecker.latestOrNull()
+        if (info?.isNewer == true) miseAJour = info
+    }
+
+    val installer: (UpdateChecker.UpdateInfo) -> Unit = { info ->
+        if (!telechargement) {
+            telechargement = true
+            scope.launch {
+                try {
+                    UpdateChecker.installerMiseAJour(context, info)
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Mise à jour impossible : ${e.message ?: "téléchargement refusé"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } finally {
+                    telechargement = false
+                }
+            }
+        }
+    }
+
+    val cisOuvert = ficheCis
+    if (cisOuvert != null) {
+        FicheScreen(
+            api = api,
+            cis = cisOuvert,
+            codeScanne = ficheCode,
+            initial = ficheInitiale,
+            onRetour = {
+                ficheCis = null
+                ficheCode = null
+                ficheInitiale = null
+            },
+        )
+        return
+    }
+
+    Scaffold(
+        topBar = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding(),
+            ) {
+                miseAJour?.let { info ->
+                    BandeauMiseAJour(
+                        info = info,
+                        enCours = telechargement,
+                        onClick = { installer(info) },
+                        onFermer = {
+                            if (!telechargement) miseAJour = null
+                        },
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = onglet == 0,
+                    onClick = { onglet = 0 },
+                    icon = { Icon(Icons.Filled.QrCodeScanner, contentDescription = null) },
+                    label = { Text("Scanner") },
+                )
+                NavigationBarItem(
+                    selected = onglet == 1,
+                    onClick = { onglet = 1 },
+                    icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    label = { Text("Recherche") },
+                )
+                NavigationBarItem(
+                    selected = onglet == 2,
+                    onClick = { onglet = 2 },
+                    icon = { Icon(Icons.Filled.Inventory2, contentDescription = null) },
+                    label = { Text("Armoire") },
+                )
+                NavigationBarItem(
+                    selected = onglet == 3,
+                    onClick = { onglet = 3 },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    label = { Text("Réglages") },
+                )
+            }
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            when (onglet) {
+                0 -> ScanScreen(
+                    api = api,
+                    configure = prefs.estConfigure,
+                    onTrouve = { medicament, code ->
+                        ficheInitiale = medicament
+                        ficheCis = medicament.cis
+                        ficheCode = code
+                    },
+                    onOuvrirReglages = { onglet = 3 },
+                )
+
+                1 -> SearchScreen(
+                    api = api,
+                    onOuvrirFiche = { cis ->
+                        ficheInitiale = null
+                        ficheCode = null
+                        ficheCis = cis
+                    },
+                )
+
+                2 -> LibraryScreen(
+                    api = api,
+                    onOuvrirFiche = { cis, code ->
+                        ficheInitiale = null
+                        ficheCode = code
+                        ficheCis = cis
+                    },
+                    onAllerScanner = { onglet = 0 },
+                )
+
+                else -> SettingsScreen(prefs = prefs, api = api)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BandeauMiseAJour(
+    info: UpdateChecker.UpdateInfo,
+    enCours: Boolean,
+    onClick: () -> Unit,
+    onFermer: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        onClick = onClick,
+        enabled = !enCours,
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (enCours) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    Icons.Filled.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (enCours) {
+                        "Téléchargement de la mise à jour…"
+                    } else {
+                        "Version ${info.tag} disponible — Mettre à jour"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                if (!enCours) {
+                    Text(
+                        "Version installée : ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+            IconButton(onClick = onFermer, enabled = !enCours) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Masquer",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+    }
+}

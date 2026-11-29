@@ -303,11 +303,14 @@ def search(
         params: list = [expr]
         if sans_ordonnance:
             sql += " AND m.sur_ordonnance = 0"
-        sql += " ORDER BY score LIMIT ?"
-        params.append(limite * 3)
+        # La priorité au sans ordonnance doit être appliquée AVANT la troncature :
+        # trier en Python après un LIMIT ne verrait que les meilleurs scores bruts.
+        if symptome:
+            sql += " ORDER BY m.sur_ordonnance ASC, score LIMIT ?"
+        else:
+            sql += " ORDER BY score, m.sur_ordonnance LIMIT ?"
+        params.append(limite)
         rows = c.execute(sql, params).fetchall()
-        # Un médicament vendu sans ordonnance remonte avant, à pertinence égale.
-        rows = sorted(rows, key=lambda r: (r["score"], 0 if r["sur_ordonnance"] == 0 else 1))[:limite]
         lib = bibliotheque(utilisateur)
         resultats = []
         for r in rows:

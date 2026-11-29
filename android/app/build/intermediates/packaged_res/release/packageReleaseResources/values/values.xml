@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond_clair">#FFFBFF</color>
+    <color name="fond_sombre">#101413</color>
+    <color name="vert_medical">#0F766E</color>
+    <string name="app_name">Armoire</string>
+    <string name="camera_permission_rationale">Armoire a besoin de la caméra pour lire le code-barres de la boîte de médicament.</string>
+    <style name="Theme.Armoire" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fond_clair</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

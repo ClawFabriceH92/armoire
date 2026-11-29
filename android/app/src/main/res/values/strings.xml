@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Armoire</string>
+    <string name="camera_permission_rationale">Armoire a besoin de la caméra pour lire le code-barres de la boîte de médicament.</string>
+</resources>
