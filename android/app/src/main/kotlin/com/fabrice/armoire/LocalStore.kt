@@ -319,7 +319,7 @@ class LocalStore(private val context: Context) {
             """
             SELECT m.cis, m.denomination, m.forme, m.voie, m.sur_ordonnance,
                    m.condition_prescription, f.indications, f.posologie, f.source_url,
-                   f.moment_prise, f.dose_max
+                   f.moment_prise, f.dose_max, f.classe_pharma, f.atc, f.notice_clair
             FROM medicament m
             LEFT JOIN fiche f ON f.cis = m.cis
             WHERE m.cis = ?
@@ -346,6 +346,9 @@ class LocalStore(private val context: Context) {
                 dansBibliotheque = null,
                 momentPrise = c.stringOrNull(9),
                 doseMax = c.stringOrNull(10),
+                classePharma = c.stringOrNull(11),
+                atc = c.stringOrNull(12),
+                noticeClair = c.stringOrNull(13),
             )
         } ?: throw ArmoireException(404, "Ce médicament est absent de la base.")
 
@@ -982,7 +985,7 @@ class LocalStore(private val context: Context) {
     companion object {
         private const val NOM_BASE = "armoire.db"
         private const val TAILLE_MINIMALE = 1_000_000L
-        private const val VERSION_BASE = 2
+        private const val VERSION_BASE = 3
         private const val FORMAT_DATE = "yyyy-MM-dd HH:mm:ss"
         private const val URL_NOTICE =
             "https://base-donnees-publique.medicaments.gouv.fr/medicament/{cis}/extrait"

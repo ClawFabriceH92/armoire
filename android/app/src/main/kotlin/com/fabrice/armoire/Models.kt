@@ -20,6 +20,9 @@ data class Medicament(
     val dansBibliotheque: DansBibliotheque?,
     val momentPrise: String? = null,
     val doseMax: String? = null,
+    val classePharma: String? = null,
+    val atc: String? = null,
+    val noticeClair: String? = null,
 )
 
 data class Presentation(

@@ -260,12 +260,13 @@ private fun ContenuFiche(med: Medicament, onJaiPris: (Int) -> Unit) {
             }
         }
 
-        if (indications != null) {
+        if (indications != null || !med.noticeClair.isNullOrBlank() || !med.classePharma.isNullOrBlank()) {
             item {
-                CarteSection(
-                    titre = "À quoi ça sert",
-                    icone = Icons.Filled.Info,
-                    texte = indications,
+                CarteAQuoiCaSert(
+                    classe = med.classePharma,
+                    atc = med.atc,
+                    notice = med.noticeClair,
+                    indications = indications,
                 )
             }
         }
@@ -403,6 +404,106 @@ private fun BarreActionsFiche(
                 )
             }
         }
+    }
+}
+
+/**
+ * Carte « À quoi ça sert ».
+ *
+ * Ordre d'information : la classe pharmacologique en clair (issue de la rubrique
+ * 5.1 du RCP), puis la notice patient en langage courant quand l'ANSM la publie,
+ * puis les indications officielles du RCP. Rien n'est inventé ni reformulé :
+ * si une source manque, le bloc disparaît.
+ */
+@Composable
+private fun CarteAQuoiCaSert(
+    classe: String?,
+    atc: String?,
+    notice: String?,
+    indications: String?,
+) {
+    val classePropre = classe?.takeIf { it.isNotBlank() }
+    val atcPropre = atc?.takeIf { it.isNotBlank() }
+    val noticePropre = notice?.takeIf { it.isNotBlank() }
+    val indicationsPropres = indications?.takeIf { it.isNotBlank() }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(4.dp)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Column(
+                Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("À quoi ça sert", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(10.dp))
+
+                if (classePropre != null) {
+                    EtiquetteClasse(classePropre, atcPropre)
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (noticePropre != null) {
+                    val paragraphes = noticePropre.split("\n").filter { it.isNotBlank() }
+                    paragraphes.forEachIndexed { index, p ->
+                        Text(
+                            p.trim(),
+                            style = if (index == 0) MaterialTheme.typography.bodyLarge
+                            else MaterialTheme.typography.bodyMedium,
+                            lineHeight = if (index == 0) 24.sp else 22.sp,
+                            color = if (index == 0) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (index < paragraphes.lastIndex) Spacer(Modifier.height(8.dp))
+                    }
+                    if (indicationsPropres != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Indications officielles (RCP)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+
+                if (indicationsPropres != null) {
+                    TexteRcp(indicationsPropres, "indications")
+                }
+            }
+        }
+    }
+}
+
+/** Étiquette de classe pharmacologique : « Antihistaminiques anti-H1 · R06AX27 ». */
+@Composable
+private fun EtiquetteClasse(classe: String, atc: String?) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            text = if (atc.isNullOrBlank()) classe else "$classe · $atc",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 

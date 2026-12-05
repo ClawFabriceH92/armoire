@@ -16,6 +16,8 @@ import sqlite3
 import unicodedata
 from pathlib import Path
 
+from extraire_pratique import extraire
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "data" / "armoire.db"
 DEST = ROOT / "android" / "app" / "src" / "main" / "assets" / "armoire.db"
@@ -40,6 +42,7 @@ CREATE TABLE medicament (
     nom_normalise TEXT NOT NULL,
     forme TEXT,
     voie TEXT,
+    titulaire TEXT,
     sur_ordonnance INTEGER DEFAULT 1,
     condition_prescription TEXT
 );
@@ -59,6 +62,11 @@ CREATE TABLE fiche (
     cis TEXT PRIMARY KEY,
     indications TEXT,
     posologie TEXT,
+    moment_prise TEXT,
+    dose_max TEXT,
+    classe_pharma TEXT,
+    atc TEXT,
+    notice_clair TEXT,
     source_url TEXT
 );
 CREATE TABLE mots_cles (cis TEXT PRIMARY KEY, texte TEXT NOT NULL);
@@ -67,8 +75,18 @@ CREATE TABLE boite (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     cis TEXT, cip13 TEXT, libelle TEXT, peremption TEXT,
     quantite INTEGER DEFAULT 1, note TEXT,
+    rappel_heure TEXT,
+    rappel_actif INTEGER DEFAULT 0,
     ajoute_le TEXT DEFAULT (datetime('now'))
 );
+CREATE TABLE prise (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    boite_id INTEGER NOT NULL,
+    cis TEXT,
+    pris_le TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_prise_boite ON prise(boite_id);
+PRAGMA user_version = 3;
 """
 
 
@@ -78,6 +96,20 @@ def normaliser(txt: str) -> str:
         if unicodedata.category(c) != "Mn"
     )
     return re.sub(r"[^a-z0-9]+", " ", txt).strip()
+
+
+def mise_en_forme_classe(txt: str) -> str:
+    """Libellé de classe pharmacologique présentable : casse harmonisée,
+    « anti-h1 » -> « anti-H1 », longueur bornée."""
+    t = " ".join((txt or "").split())
+    if not t:
+        return ""
+    lettres = [c for c in t if c.isalpha()]
+    if lettres and sum(1 for c in lettres if c.isupper()) / len(lettres) > 0.7:
+        t = t.lower()
+    t = t[0].upper() + t[1:]
+    t = re.sub(r"\banti-h", "anti-H", t, flags=re.I)
+    return t[:110]
 
 
 def mots_cles(indications: str, posologie: str) -> str:
@@ -103,17 +135,17 @@ def main() -> None:
 
     meds = src.execute(
         """
-        SELECT m.cis, m.denomination, m.forme, m.voie, m.sur_ordonnance, c.condition
+        SELECT m.cis, m.denomination, m.forme, m.voie, m.titulaire, m.sur_ordonnance, c.condition
         FROM medicament m LEFT JOIN conditions c ON c.cis = m.cis
         WHERE m.cis IN (SELECT cis FROM presentation)
         """
     ).fetchall()
     dst.executemany(
-        "INSERT INTO medicament(cis,denomination,nom_normalise,forme,voie,sur_ordonnance,condition_prescription)"
-        " VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO medicament(cis,denomination,nom_normalise,forme,voie,titulaire,sur_ordonnance,condition_prescription)"
+        " VALUES (?,?,?,?,?,?,?,?)",
         [
             (r["cis"], r["denomination"], normaliser(r["denomination"]), r["forme"], r["voie"],
-             1 if r["sur_ordonnance"] else 0, r["condition"])
+             r["titulaire"], 1 if r["sur_ordonnance"] else 0, r["condition"])
             for r in meds
         ],
     )
@@ -134,19 +166,31 @@ def main() -> None:
     print(f"composition   : {len(compo)}")
 
     fiches = src.execute(
-        "SELECT cis,indications,posologie,source_url FROM fiche"
+        "SELECT cis,indications,posologie,classe_pharma,atc,notice_clair,source_url FROM fiche"
     ).fetchall()
     lignes = []
     mots = []
+    n_moment = n_dose = 0
     for r in fiches:
         ind = (r["indications"] or "").strip()
         pos = (r["posologie"] or "").strip()[:MAX_POSOLOGIE]
-        lignes.append((r["cis"], ind, pos, r["source_url"]))
+        moment, dose = extraire(pos)
+        n_moment += bool(moment)
+        n_dose += bool(dose)
+        lignes.append((r["cis"], ind, pos, moment, dose,
+                       mise_en_forme_classe(r["classe_pharma"]), (r["atc"] or "").strip(),
+                       (r["notice_clair"] or "").strip()[:2000], r["source_url"]))
         if ind or pos:
             mots.append((r["cis"], mots_cles(ind, pos)))
-    dst.executemany("INSERT INTO fiche(cis,indications,posologie,source_url) VALUES (?,?,?,?)", lignes)
+    dst.executemany(
+        "INSERT INTO fiche(cis,indications,posologie,moment_prise,dose_max,classe_pharma,atc,notice_clair,source_url)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        lignes,
+    )
     dst.executemany("INSERT INTO mots_cles(cis,texte) VALUES (?,?)", mots)
     print(f"fiches        : {len(fiches)} (dont {len(mots)} indexées pour les symptômes)")
+    print(f"  moment de prise extrait : {n_moment}")
+    print(f"  dose maximale extraite  : {n_dose}")
 
     dst.commit()
     dst.execute("VACUUM")
