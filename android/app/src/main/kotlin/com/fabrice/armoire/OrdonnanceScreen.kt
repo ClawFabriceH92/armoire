@@ -78,6 +78,9 @@ private class LigneRevue(
     var inclure by mutableStateOf(true)
     var correspondance by mutableStateOf<String?>(null)
     var cis by mutableStateOf<String?>(null)
+    // La correspondance BDPM n'est utilisée que si l'utilisateur la valide :
+    // une ressemblance de nom ne doit pas renommer un médicament à sa place.
+    var utiliserCorrespondance by mutableStateOf(false)
 }
 
 /**
@@ -289,11 +292,22 @@ fun OrdonnanceScreen(
                                 )
                             }
                             if (!ligne.correspondance.isNullOrBlank()) {
-                                Text(
-                                    "Correspondance : ${ligne.correspondance}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Proposition : ${ligne.correspondance}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = {
+                                        ligne.utiliserCorrespondance = !ligne.utiliserCorrespondance
+                                    }) {
+                                        Text(
+                                            if (ligne.utiliserCorrespondance) "Retirer" else "Utiliser",
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
                             } else {
                                 Text(
                                     "Aucune correspondance dans la base : enregistré par son nom.",
@@ -385,8 +399,12 @@ private fun creer(
             val debut = LocalDate.now().toString()
             retenues.forEach { ligne ->
                 val ajout = store.ajouterBoiteOrdonnance(
-                    cis = ligne.cis,
-                    libelle = ligne.correspondance ?: ligne.nom,
+                    cis = if (ligne.utiliserCorrespondance) ligne.cis else null,
+                    libelle = if (ligne.utiliserCorrespondance) {
+                        ligne.correspondance ?: ligne.nom
+                    } else {
+                        ligne.nom
+                    },
                     note = "Ajouté depuis une ordonnance",
                 )
                 val heures = ligne.heures.split(",", " ")
@@ -405,7 +423,7 @@ private fun creer(
                         context,
                         ajout.id,
                         heures.first(),
-                        ligne.correspondance ?: ligne.nom,
+                        ligne.nom,
                         ligne.cis,
                         quantite,
                         jours,
