@@ -102,6 +102,9 @@ class LocalStore(private val context: Context) {
         if ("rappel_debut" !in existantes) {
             db.execSQL("ALTER TABLE boite ADD COLUMN rappel_debut TEXT")
         }
+        if ("rappel_heures" !in existantes) {
+            db.execSQL("ALTER TABLE boite ADD COLUMN rappel_heures TEXT")
+        }
     }
 
     private fun copierAssetVers(cible: File) {
@@ -748,7 +751,7 @@ class LocalStore(private val context: Context) {
                    (SELECT MAX(p.pris_le) FROM prise p WHERE p.boite_id = b.id) AS derniere_prise,
                    (SELECT COUNT(*) FROM prise p WHERE p.boite_id = b.id
                       AND p.pris_le >= datetime('now','localtime','-7 days')) AS prises_semaine,
-                   b.rappel_quantite, b.rappel_jours, b.rappel_debut
+                   b.rappel_quantite, b.rappel_jours, b.rappel_debut, b.rappel_heures
             FROM boite b
             LEFT JOIN medicament m ON m.cis = b.cis
             ORDER BY b.peremption IS NULL, b.peremption
@@ -777,11 +780,40 @@ class LocalStore(private val context: Context) {
                         rappelQuantite = c.stringOrNull(13),
                         rappelJours = c.getInt(14),
                         rappelDebut = c.stringOrNull(15),
+                        rappelHeures = c.stringOrNull(16)
+                            ?.split(",")
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotBlank() }
+                            .orEmpty(),
                     )
                 )
             }
             liste
         }
+    }
+
+    /**
+     * Ajoute une boîte depuis une ordonnance : le CIS vient de la lecture, la
+     * date de péremption n'est pas connue (l'utilisateur la complétera dans
+     * l'armoire). On ne fabrique pas une date pour remplir le champ.
+     */
+    suspend fun ajouterBoiteOrdonnance(
+        cis: String?,
+        libelle: String,
+        peremption: String? = null,
+        quantite: Int = 1,
+        note: String? = null,
+    ): AddedBoite = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        val valeurs = ContentValues().apply {
+            if (cis != null) put("cis", cis)
+            put("libelle", libelle)
+            put("peremption", peremption)
+            put("quantite", quantite)
+            put("note", note)
+        }
+        val id = db.insertOrThrow("boite", null, valeurs)
+        AddedBoite(id.toInt(), cis, null, peremption.orEmpty())
     }
 
     suspend fun ajouterBoite(
@@ -876,6 +908,7 @@ class LocalStore(private val context: Context) {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
+        heures: List<String> = emptyList(),
     ): Unit = withContext(Dispatchers.IO) {
         val db = assurerBase()
         val valeurs = ContentValues().apply {
@@ -884,6 +917,7 @@ class LocalStore(private val context: Context) {
             put("rappel_quantite", quantite)
             put("rappel_jours", jours)
             put("rappel_debut", debut)
+            put("rappel_heures", heures.joinToString(",").ifBlank { null })
         }
         val modifiees = db.update("boite", valeurs, "id=?", arrayOf(boiteId.toString()))
         if (modifiees == 0) throw ArmoireException(404, "Boîte introuvable.")

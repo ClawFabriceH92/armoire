@@ -102,6 +102,7 @@ private fun ArmoireRoot() {
 
     // Première ouverture : onglet Scanner.
     var onglet by rememberSaveable { mutableIntStateOf(0) }
+    var ordonnanceOuverte by remember { mutableStateOf(false) }
     var ficheCis by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheCode by rememberSaveable { mutableStateOf<String?>(null) }
     var ficheInitiale by remember { mutableStateOf<Medicament?>(null) }
@@ -160,6 +161,18 @@ private fun ArmoireRoot() {
             onRetour = { codeHorsBase = null },
             onAjoute = {
                 codeHorsBase = null
+                onglet = 2
+            },
+        )
+        return
+    }
+
+    if (ordonnanceOuverte) {
+        OrdonnanceScreen(
+            store = store,
+            onRetour = { ordonnanceOuverte = false },
+            onTermine = {
+                ordonnanceOuverte = false
                 onglet = 2
             },
         )
@@ -265,6 +278,7 @@ private fun ArmoireRoot() {
                         ficheCis = cis
                     },
                     onAllerScanner = { onglet = 0 },
+                    onOuvrirOrdonnance = { ordonnanceOuverte = true },
                 )
 
                 else -> SettingsScreen()

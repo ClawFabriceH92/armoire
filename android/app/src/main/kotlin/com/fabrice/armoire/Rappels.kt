@@ -29,6 +29,7 @@ object Rappels {
     const val EXTRA_QUANTITE = "quantite"
     const val EXTRA_JOURS = "jours"
     const val EXTRA_DEBUT = "debut"
+    const val EXTRA_HEURES = "heures"
 
     private const val REPORTER_MINUTES = 15L
     private const val DECALAGE_PRIS = 100_000
@@ -50,7 +51,11 @@ object Rappels {
         }
     }
 
-    /** Programme le prochain rappel quotidien à l'heure demandée (HH:MM). */
+    /**
+     * Programme le prochain rappel : le premier créneau encore à venir parmi
+     * les heures du traitement (08:00, 12:00, 19:00 par exemple). Une seule
+     * alarme par boîte : après chaque prise, la chaîne passe au créneau suivant.
+     */
     fun programmerProchain(
         context: Context,
         boiteId: Int,
@@ -60,12 +65,26 @@ object Rappels {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
+        heures: List<String> = emptyList(),
     ) {
-        val morceaux = heure.split(":")
-        val h = morceaux.getOrNull(0)?.toIntOrNull() ?: return
-        val m = morceaux.getOrNull(1)?.toIntOrNull() ?: return
-        if (h !in 0..23 || m !in 0..59) return
+        val liste = (if (heures.isEmpty()) listOf(heure) else heures)
+            .map { it.trim() }
+            .filter { Regex("^\\d{1,2}:\\d{2}$").matches(it) }
+            .distinct()
+            .sorted()
+        if (liste.isEmpty()) return
+        val prochain = liste.mapNotNull { h -> creneau(h)?.let { it to h } }.minByOrNull { it.first } ?: return
+        programmerA(
+            context, boiteId, prochain.first, prochain.second, nom, cis, quantite, jours, debut, liste,
+        )
+    }
 
+    /** Prochain déclenchement pour une heure HH:MM (aujourd'hui, sinon demain). */
+    private fun creneau(heure: String): Long? {
+        val morceaux = heure.split(":")
+        val h = morceaux.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = morceaux.getOrNull(1)?.toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
         val calendrier = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, h)
             set(Calendar.MINUTE, m)
@@ -75,7 +94,7 @@ object Rappels {
         if (calendrier.timeInMillis <= System.currentTimeMillis()) {
             calendrier.add(Calendar.DAY_OF_YEAR, 1)
         }
-        programmerA(context, boiteId, calendrier.timeInMillis, heure, nom, cis, quantite, jours, debut)
+        return calendrier.timeInMillis
     }
 
     fun reporter(
@@ -87,6 +106,7 @@ object Rappels {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
+        heures: List<String> = emptyList(),
     ) {
         programmerA(
             context,
@@ -98,6 +118,7 @@ object Rappels {
             quantite,
             jours,
             debut,
+            heures,
         )
     }
 
@@ -111,9 +132,12 @@ object Rappels {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
+        heures: List<String> = emptyList(),
     ) {
         val gestionnaire = context.getSystemService(AlarmManager::class.java) ?: return
-        val intention = intentionRappel(context, boiteId, heure, nom, cis, quantite, jours, debut)
+        val intention = intentionRappel(
+            context, boiteId, heure, nom, cis, quantite, jours, debut, heures,
+        )
         val pending = PendingIntent.getBroadcast(
             context,
             boiteId,
@@ -170,6 +194,7 @@ object Rappels {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
+        heures: List<String> = emptyList(),
     ): Intent = Intent(context, RappelReceiver::class.java).apply {
         action = ACTION_RAPPEL
         data = Uri.parse("armoire://rappel/$boiteId")
@@ -180,6 +205,7 @@ object Rappels {
         if (!quantite.isNullOrBlank()) putExtra(EXTRA_QUANTITE, quantite)
         putExtra(EXTRA_JOURS, jours)
         if (!debut.isNullOrBlank()) putExtra(EXTRA_DEBUT, debut)
+        if (heures.isNotEmpty()) putExtra(EXTRA_HEURES, heures.joinToString(","))
     }
 
     /** Jour du traitement (1 le premier jour), 0 si la date de début est inconnue. */
@@ -203,6 +229,7 @@ object Rappels {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
+        heures: List<String> = emptyList(),
     ) {
         creerCanal(context)
         val ouverture = PendingIntent.getActivity(
@@ -238,6 +265,7 @@ object Rappels {
                 if (!quantite.isNullOrBlank()) putExtra(EXTRA_QUANTITE, quantite)
                 putExtra(EXTRA_JOURS, jours)
                 if (!debut.isNullOrBlank()) putExtra(EXTRA_DEBUT, debut)
+                if (heures.isNotEmpty()) putExtra(EXTRA_HEURES, heures.joinToString(","))
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

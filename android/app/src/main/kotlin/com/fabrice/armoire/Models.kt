@@ -59,6 +59,7 @@ data class Boite(
     val rappelQuantite: String? = null,
     val rappelJours: Int = 0,
     val rappelDebut: String? = null,
+    val rappelHeures: List<String> = emptyList(),
     val dernierePrise: String? = null,
     val prisesSemaine: Int = 0,
 )

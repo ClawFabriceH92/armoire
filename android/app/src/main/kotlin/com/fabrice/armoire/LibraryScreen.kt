@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Notifications
@@ -78,6 +79,7 @@ private data class ReglageRappel(
     val heure: String,
     val quantite: String = "",
     val jours: Int = 0,
+    val heures: List<String> = emptyList(),
 )
 
 /** Écran 4 — armoire personnelle, prises et rappels. */
@@ -87,6 +89,7 @@ fun LibraryScreen(
     store: LocalStore,
     onOuvrirFiche: (String, String?) -> Unit,
     onAllerScanner: () -> Unit,
+    onOuvrirOrdonnance: () -> Unit = {},
 ) {
     var boites by remember { mutableStateOf<List<Boite>?>(null) }
     var chargement by remember { mutableStateOf(true) }
@@ -199,7 +202,10 @@ fun LibraryScreen(
                 val quantite = reglage.quantite.trim().ifBlank { null }
                 // La date de début sert à afficher « jour 3/7 » dans la notification.
                 val debut = java.time.LocalDate.now().toString()
-                store.mettreAJourRappel(boite.id, reglage.heure, true, quantite, reglage.jours, debut)
+                val heures = reglage.heures.ifEmpty { listOf(reglage.heure) }
+                store.mettreAJourRappel(
+                    boite.id, reglage.heure, true, quantite, reglage.jours, debut, heures,
+                )
                 Rappels.creerCanal(context)
                 Rappels.programmerProchain(
                     context,
@@ -210,6 +216,7 @@ fun LibraryScreen(
                     quantite,
                     reglage.jours,
                     debut,
+                    heures,
                 )
                 charger()
                 val duree = if (reglage.jours > 0) " pendant ${reglage.jours} jours" else ""
@@ -269,6 +276,9 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            IconButton(onClick = onOuvrirOrdonnance) {
+                Icon(Icons.Filled.DocumentScanner, contentDescription = "Lire une ordonnance")
             }
             IconButton(onClick = { charger() }, enabled = !chargement) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Rafraîchir")
@@ -488,6 +498,7 @@ fun LibraryScreen(
                         heure = choisie,
                         quantite = boite.rappelQuantite.orEmpty(),
                         jours = boite.rappelJours,
+                        heures = boite.rappelHeures.ifEmpty { listOf(choisie) },
                     )
                 }) { Text("Suivant") }
             },

@@ -24,6 +24,11 @@ class RappelReceiver : BroadcastReceiver() {
         val quantite = intent.getStringExtra(Rappels.EXTRA_QUANTITE)
         val jours = intent.getIntExtra(Rappels.EXTRA_JOURS, 0)
         val debut = intent.getStringExtra(Rappels.EXTRA_DEBUT)
+        val heures = intent.getStringExtra(Rappels.EXTRA_HEURES)
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
 
         when (action) {
             Rappels.ACTION_RAPPEL -> {
@@ -41,11 +46,11 @@ class RappelReceiver : BroadcastReceiver() {
                             } else {
                                 if (!heure.isNullOrBlank()) {
                                     Rappels.programmerProchain(
-                                        context, boiteId, heure, nom, cis, quantite, jours, debut,
+                                        context, boiteId, heure, nom, cis, quantite, jours, debut, heures,
                                     )
                                 }
                                 Rappels.notifier(
-                                    context, boiteId, nom, cis, heure, quantite, jours, debut,
+                                    context, boiteId, nom, cis, heure, quantite, jours, debut, heures,
                                 )
                             }
                         }
@@ -73,7 +78,9 @@ class RappelReceiver : BroadcastReceiver() {
 
             Rappels.ACTION_REPORTER -> {
                 if (!heure.isNullOrBlank()) {
-                    Rappels.reporter(context, boiteId, heure, nom, cis, quantite, jours, debut)
+                    Rappels.reporter(
+                        context, boiteId, heure, nom, cis, quantite, jours, debut, heures,
+                    )
                 }
                 NotificationManagerCompat.from(context).cancel(boiteId)
             }
