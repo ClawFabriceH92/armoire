@@ -56,6 +56,9 @@ data class Boite(
     val statut: String,
     val rappelHeure: String? = null,
     val rappelActif: Boolean = false,
+    val rappelQuantite: String? = null,
+    val rappelJours: Int = 0,
+    val rappelDebut: String? = null,
     val dernierePrise: String? = null,
     val prisesSemaine: Int = 0,
 )

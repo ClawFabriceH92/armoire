@@ -31,6 +31,9 @@ class BootReceiver : BroadcastReceiver() {
                         heure,
                         boite.denomination,
                         boite.cis,
+                        boite.rappelQuantite,
+                        boite.rappelJours,
+                        boite.rappelDebut,
                     )
                 }
             } catch (_: Exception) {

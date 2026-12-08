@@ -21,6 +21,9 @@ class RappelReceiver : BroadcastReceiver() {
         val nom = intent.getStringExtra(Rappels.EXTRA_NOM) ?: "Médicament"
         val cis = intent.getStringExtra(Rappels.EXTRA_CIS)
         val heure = intent.getStringExtra(Rappels.EXTRA_HEURE)
+        val quantite = intent.getStringExtra(Rappels.EXTRA_QUANTITE)
+        val jours = intent.getIntExtra(Rappels.EXTRA_JOURS, 0)
+        val debut = intent.getStringExtra(Rappels.EXTRA_DEBUT)
 
         when (action) {
             Rappels.ACTION_RAPPEL -> {
@@ -28,11 +31,23 @@ class RappelReceiver : BroadcastReceiver() {
                 val resultat = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        if (store(context).rappelActif(boiteId)) {
-                            if (!heure.isNullOrBlank()) {
-                                Rappels.programmerProchain(context, boiteId, heure, nom, cis)
+                        val magasin = store(context)
+                        if (magasin.rappelActif(boiteId)) {
+                            // Traitement terminé : on coupe le rappel au lieu de
+                            // notifier une prise qui n'a plus lieu d'être.
+                            val jour = Rappels.jourDeTraitement(debut)
+                            if (jours > 0 && jour > jours) {
+                                magasin.mettreAJourRappel(boiteId, heure, false)
+                            } else {
+                                if (!heure.isNullOrBlank()) {
+                                    Rappels.programmerProchain(
+                                        context, boiteId, heure, nom, cis, quantite, jours, debut,
+                                    )
+                                }
+                                Rappels.notifier(
+                                    context, boiteId, nom, cis, heure, quantite, jours, debut,
+                                )
                             }
-                            Rappels.notifier(context, boiteId, nom, cis, heure)
                         }
                     } catch (_: Exception) {
                         // Base indisponible : pas de notification fantôme.
@@ -58,7 +73,7 @@ class RappelReceiver : BroadcastReceiver() {
 
             Rappels.ACTION_REPORTER -> {
                 if (!heure.isNullOrBlank()) {
-                    Rappels.reporter(context, boiteId, heure, nom, cis)
+                    Rappels.reporter(context, boiteId, heure, nom, cis, quantite, jours, debut)
                 }
                 NotificationManagerCompat.from(context).cancel(boiteId)
             }

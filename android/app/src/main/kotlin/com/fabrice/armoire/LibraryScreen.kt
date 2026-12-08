@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -62,10 +65,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+/** Ce qu'un rappel doit savoir en plus de l'heure : combien, et pendant combien de jours. */
+private data class ReglageRappel(
+    val boite: Boite,
+    val heure: String,
+    val quantite: String = "",
+    val jours: Int = 0,
+)
 
 /** Écran 4 — armoire personnelle, prises et rappels. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,7 +100,8 @@ fun LibraryScreen(
 
     var boiteRappel by remember { mutableStateOf<Boite?>(null) }
     var boitePicker by remember { mutableStateOf<Boite?>(null) }
-    var attentePermission by remember { mutableStateOf<Pair<Boite, String>?>(null) }
+    var boiteTraitement by remember { mutableStateOf<ReglageRappel?>(null) }
+    var attentePermission by remember { mutableStateOf<ReglageRappel?>(null) }
     var explicationNotif by remember { mutableStateOf(false) }
 
     var historiqueBoite by remember { mutableStateOf<Boite?>(null) }
@@ -178,14 +192,32 @@ fun LibraryScreen(
         }
     }
 
-    val activerRappel: (Boite, String) -> Unit = { boite, heure ->
+    val activerRappel: (ReglageRappel) -> Unit = { reglage ->
         scope.launch {
             try {
-                store.mettreAJourRappel(boite.id, heure, true)
+                val boite = reglage.boite
+                val quantite = reglage.quantite.trim().ifBlank { null }
+                // La date de début sert à afficher « jour 3/7 » dans la notification.
+                val debut = java.time.LocalDate.now().toString()
+                store.mettreAJourRappel(boite.id, reglage.heure, true, quantite, reglage.jours, debut)
                 Rappels.creerCanal(context)
-                Rappels.programmerProchain(context, boite.id, heure, boite.denomination, boite.cis)
+                Rappels.programmerProchain(
+                    context,
+                    boite.id,
+                    reglage.heure,
+                    boite.denomination,
+                    boite.cis,
+                    quantite,
+                    reglage.jours,
+                    debut,
+                )
                 charger()
-                Toast.makeText(context, "Rappel activé à $heure.", Toast.LENGTH_SHORT).show()
+                val duree = if (reglage.jours > 0) " pendant ${reglage.jours} jours" else ""
+                Toast.makeText(
+                    context,
+                    "Rappel activé à ${reglage.heure}$duree.",
+                    Toast.LENGTH_SHORT,
+                ).show()
             } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Rappel impossible.", Toast.LENGTH_LONG).show()
             }
@@ -198,21 +230,21 @@ fun LibraryScreen(
         val attente = attentePermission
         attentePermission = null
         if (accordee && attente != null) {
-            activerRappel(attente.first, attente.second)
+            activerRappel(attente)
         } else if (!accordee) {
             explicationNotif = true
         }
     }
 
-    fun demanderRappel(boite: Boite, heure: String) {
+    fun demanderRappel(reglage: ReglageRappel) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            attentePermission = boite to heure
+            attentePermission = reglage
             lanceurNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            activerRappel(boite, heure)
+            activerRappel(reglage)
         }
     }
 
@@ -403,7 +435,19 @@ fun LibraryScreen(
             onDismissRequest = { boiteRappel = null },
             title = { Text("Rappel de prise") },
             text = {
-                Text("Rappel actif chaque jour à ${boite.rappelHeure ?: "?"}.")
+                val quantite = boite.rappelQuantite
+                val duree = if (boite.rappelJours > 0) {
+                    "pendant ${boite.rappelJours} jours, jour actuel " +
+                        Rappels.jourDeTraitement(boite.rappelDebut) + "/" + boite.rappelJours
+                } else {
+                    "sans date de fin"
+                }
+                Text(
+                    buildString {
+                        append("Rappel chaque jour à ${boite.rappelHeure ?: "?"}, $duree.")
+                        if (!quantite.isNullOrBlank()) append("\nQuantité : $quantite")
+                    },
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -439,11 +483,102 @@ fun LibraryScreen(
                 TextButton(onClick = {
                     val choisie = String.format(Locale.US, "%02d:%02d", etat.hour, etat.minute)
                     boitePicker = null
-                    demanderRappel(boite, choisie)
-                }) { Text("Activer") }
+                    boiteTraitement = ReglageRappel(
+                        boite = boite,
+                        heure = choisie,
+                        quantite = boite.rappelQuantite.orEmpty(),
+                        jours = boite.rappelJours,
+                    )
+                }) { Text("Suivant") }
             },
             dismissButton = {
                 TextButton(onClick = { boitePicker = null }) { Text("Annuler") }
+            },
+        )
+    }
+
+    boiteTraitement?.let { reglage ->
+        var quantite by remember(reglage) { mutableStateOf(reglage.quantite) }
+        var joursTexte by remember(reglage) {
+            mutableStateOf(if (reglage.jours > 0) reglage.jours.toString() else "")
+        }
+        var doseMax by remember(reglage.boite.cis) { mutableStateOf<String?>(null) }
+        LaunchedEffect(reglage.boite.cis) {
+            val cis = reglage.boite.cis
+            doseMax = if (cis.isNullOrBlank()) {
+                null
+            } else {
+                runCatching { store.ficheParCis(cis).doseMax }.getOrNull()
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { boiteTraitement = null },
+            title = { Text("Traitement à ${reglage.heure}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = quantite,
+                        onValueChange = { quantite = it },
+                        label = { Text("Quantité par prise") },
+                        placeholder = { Text("ex. 1 comprimé") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = joursTexte,
+                        onValueChange = { joursTexte = it.filter { c -> c.isDigit() }.take(3) },
+                        label = { Text("Durée en jours") },
+                        placeholder = { Text("vide = sans fin") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!doseMax.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(
+                                    "Ne pas dépasser",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    doseMax.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    "Phrase du RCP, recopiée telle quelle.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "La notification affichera le nom, la quantité et le jour du traitement.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pret = reglage.copy(
+                        quantite = quantite,
+                        jours = joursTexte.toIntOrNull() ?: 0,
+                    )
+                    boiteTraitement = null
+                    demanderRappel(pret)
+                }) { Text("Activer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { boiteTraitement = null }) { Text("Annuler") }
             },
         )
     }

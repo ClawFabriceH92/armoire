@@ -665,9 +665,9 @@ private fun CarteEnPratique(momentPrise: String?, doseMax: String?) {
             if (!doseMax.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Maximum",
+                    "Ne pas dépasser",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.error,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(

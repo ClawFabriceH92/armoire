@@ -76,8 +76,32 @@ class LocalStore(private val context: Context) {
             null,
             SQLiteDatabase.OPEN_READWRITE,
         )
+        assurerColonnesRappel(ouverte)
         base = ouverte
         return ouverte
+    }
+
+    /**
+     * Colonnes de rappel ajoutées après la v2.5 : quantité par prise, date de
+     * début et durée en jours. ALTER idempotent plutôt qu'une migration de
+     * base : l'armoire de l'utilisateur n'est jamais remplacée pour si peu.
+     */
+    private fun assurerColonnesRappel(db: SQLiteDatabase) {
+        val existantes = HashSet<String>()
+        db.rawQuery("PRAGMA table_info(boite)", null).use { c ->
+            while (c.moveToNext()) {
+                c.stringOrNull(1)?.let { existantes.add(it) }
+            }
+        }
+        if ("rappel_quantite" !in existantes) {
+            db.execSQL("ALTER TABLE boite ADD COLUMN rappel_quantite TEXT")
+        }
+        if ("rappel_jours" !in existantes) {
+            db.execSQL("ALTER TABLE boite ADD COLUMN rappel_jours INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("rappel_debut" !in existantes) {
+            db.execSQL("ALTER TABLE boite ADD COLUMN rappel_debut TEXT")
+        }
     }
 
     private fun copierAssetVers(cible: File) {
@@ -723,7 +747,8 @@ class LocalStore(private val context: Context) {
                    b.rappel_heure, b.rappel_actif,
                    (SELECT MAX(p.pris_le) FROM prise p WHERE p.boite_id = b.id) AS derniere_prise,
                    (SELECT COUNT(*) FROM prise p WHERE p.boite_id = b.id
-                      AND p.pris_le >= datetime('now','localtime','-7 days')) AS prises_semaine
+                      AND p.pris_le >= datetime('now','localtime','-7 days')) AS prises_semaine,
+                   b.rappel_quantite, b.rappel_jours, b.rappel_debut
             FROM boite b
             LEFT JOIN medicament m ON m.cis = b.cis
             ORDER BY b.peremption IS NULL, b.peremption
@@ -749,6 +774,9 @@ class LocalStore(private val context: Context) {
                         rappelActif = c.getInt(10) != 0,
                         dernierePrise = c.stringOrNull(11),
                         prisesSemaine = c.getInt(12),
+                        rappelQuantite = c.stringOrNull(13),
+                        rappelJours = c.getInt(14),
+                        rappelDebut = c.stringOrNull(15),
                     )
                 )
             }
@@ -845,11 +873,17 @@ class LocalStore(private val context: Context) {
         boiteId: Int,
         heure: String?,
         actif: Boolean,
+        quantite: String? = null,
+        jours: Int = 0,
+        debut: String? = null,
     ): Unit = withContext(Dispatchers.IO) {
         val db = assurerBase()
         val valeurs = ContentValues().apply {
             put("rappel_heure", heure)
             put("rappel_actif", if (actif) 1 else 0)
+            put("rappel_quantite", quantite)
+            put("rappel_jours", jours)
+            put("rappel_debut", debut)
         }
         val modifiees = db.update("boite", valeurs, "id=?", arrayOf(boiteId.toString()))
         if (modifiees == 0) throw ArmoireException(404, "Boîte introuvable.")

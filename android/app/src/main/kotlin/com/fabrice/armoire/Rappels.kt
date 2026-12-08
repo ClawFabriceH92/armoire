@@ -26,6 +26,9 @@ object Rappels {
     const val EXTRA_CIS = "cis"
     const val EXTRA_NOM = "nom"
     const val EXTRA_HEURE = "heure"
+    const val EXTRA_QUANTITE = "quantite"
+    const val EXTRA_JOURS = "jours"
+    const val EXTRA_DEBUT = "debut"
 
     private const val REPORTER_MINUTES = 15L
     private const val DECALAGE_PRIS = 100_000
@@ -54,6 +57,9 @@ object Rappels {
         heure: String,
         nom: String,
         cis: String?,
+        quantite: String? = null,
+        jours: Int = 0,
+        debut: String? = null,
     ) {
         val morceaux = heure.split(":")
         val h = morceaux.getOrNull(0)?.toIntOrNull() ?: return
@@ -69,7 +75,7 @@ object Rappels {
         if (calendrier.timeInMillis <= System.currentTimeMillis()) {
             calendrier.add(Calendar.DAY_OF_YEAR, 1)
         }
-        programmerA(context, boiteId, calendrier.timeInMillis, heure, nom, cis)
+        programmerA(context, boiteId, calendrier.timeInMillis, heure, nom, cis, quantite, jours, debut)
     }
 
     fun reporter(
@@ -78,6 +84,9 @@ object Rappels {
         heure: String,
         nom: String,
         cis: String?,
+        quantite: String? = null,
+        jours: Int = 0,
+        debut: String? = null,
     ) {
         programmerA(
             context,
@@ -86,6 +95,9 @@ object Rappels {
             heure,
             nom,
             cis,
+            quantite,
+            jours,
+            debut,
         )
     }
 
@@ -96,9 +108,12 @@ object Rappels {
         heure: String,
         nom: String,
         cis: String?,
+        quantite: String? = null,
+        jours: Int = 0,
+        debut: String? = null,
     ) {
         val gestionnaire = context.getSystemService(AlarmManager::class.java) ?: return
-        val intention = intentionRappel(context, boiteId, heure, nom, cis)
+        val intention = intentionRappel(context, boiteId, heure, nom, cis, quantite, jours, debut)
         val pending = PendingIntent.getBroadcast(
             context,
             boiteId,
@@ -152,6 +167,9 @@ object Rappels {
         heure: String?,
         nom: String?,
         cis: String?,
+        quantite: String? = null,
+        jours: Int = 0,
+        debut: String? = null,
     ): Intent = Intent(context, RappelReceiver::class.java).apply {
         action = ACTION_RAPPEL
         data = Uri.parse("armoire://rappel/$boiteId")
@@ -159,9 +177,33 @@ object Rappels {
         if (heure != null) putExtra(EXTRA_HEURE, heure)
         if (nom != null) putExtra(EXTRA_NOM, nom)
         if (cis != null) putExtra(EXTRA_CIS, cis)
+        if (!quantite.isNullOrBlank()) putExtra(EXTRA_QUANTITE, quantite)
+        putExtra(EXTRA_JOURS, jours)
+        if (!debut.isNullOrBlank()) putExtra(EXTRA_DEBUT, debut)
     }
 
-    fun notifier(context: Context, boiteId: Int, nom: String, cis: String?, heure: String?) {
+    /** Jour du traitement (1 le premier jour), 0 si la date de début est inconnue. */
+    fun jourDeTraitement(debut: String?): Int {
+        if (debut.isNullOrBlank()) return 0
+        return try {
+            val premier = java.time.LocalDate.parse(debut.take(10))
+            val ecart = java.time.temporal.ChronoUnit.DAYS.between(premier, java.time.LocalDate.now())
+            (ecart + 1).toInt().coerceAtLeast(1)
+        } catch (e: Exception) {
+            0
+        }
+    }
+
+    fun notifier(
+        context: Context,
+        boiteId: Int,
+        nom: String,
+        cis: String?,
+        heure: String?,
+        quantite: String? = null,
+        jours: Int = 0,
+        debut: String? = null,
+    ) {
         creerCanal(context)
         val ouverture = PendingIntent.getActivity(
             context,
@@ -193,15 +235,32 @@ object Rappels {
                 putExtra(EXTRA_CIS, cis)
                 putExtra(EXTRA_NOM, nom)
                 putExtra(EXTRA_HEURE, heure ?: "08:00")
+                if (!quantite.isNullOrBlank()) putExtra(EXTRA_QUANTITE, quantite)
+                putExtra(EXTRA_JOURS, jours)
+                if (!debut.isNullOrBlank()) putExtra(EXTRA_DEBUT, debut)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        // Ce que la notification doit dire sans ouvrir l'app : le nom, la
+        // quantité à prendre et où on en est dans la durée du traitement.
+        val jour = jourDeTraitement(debut)
+        val detail = buildString {
+            if (!quantite.isNullOrBlank()) append(quantite)
+            if (jours > 0 && jour > 0) {
+                if (isNotEmpty()) append(" · ")
+                append("jour $jour/$jours")
+            }
+        }
         val notification = NotificationCompat.Builder(context, CANAL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Il est l'heure de prendre")
-            .setContentText(nom)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(nom))
+            .setContentTitle(nom)
+            .setContentText(detail.ifBlank { "C'est l'heure de la prise" })
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    nom + if (detail.isBlank()) "" else "\n$detail",
+                ),
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
