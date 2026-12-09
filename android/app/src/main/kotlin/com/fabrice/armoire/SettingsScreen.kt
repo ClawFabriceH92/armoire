@@ -42,14 +42,23 @@ import kotlinx.coroutines.launch
 
 /** Écran 5 — informations, source des données et mises à jour. */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(store: LocalStore) {
     var verifEnCours by remember { mutableStateOf(false) }
+    var baseLe by remember { mutableStateOf<String?>(null) }
+    var baseDispo by remember { mutableStateOf<MajBase.Info?>(null) }
+    var majBaseEnCours by remember { mutableStateOf(false) }
+    var baseMessage by remember { mutableStateOf<String?>(null) }
     var verifMessage by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var installationEnCours by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        baseLe = store.baseLe()
+        baseDispo = MajBase.disponible()
+    }
 
     fun ouvrirLien(url: String) {
         try {
@@ -156,6 +165,80 @@ fun SettingsScreen() {
             Text("base-donnees-publique.medicaments.gouv.fr")
         }
 
+        SectionTitre("Base de données")
+        Text(
+            if (baseLe.isNullOrBlank()) "Base installée avec l'application"
+            else "Base installée : $baseLe",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        val dispo = baseDispo
+        when {
+            dispo == null -> Text(
+                "Version publiée indisponible (hors ligne ?).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            baseLe != null && dispo.baseLe <= baseLe.orEmpty() -> Text(
+                "À jour (publiée le ${dispo.baseLe}).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> {
+                Text(
+                    "Nouvelle base disponible : ${dispo.baseLe}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        majBaseEnCours = true
+                        baseMessage = "Téléchargement…"
+                        scope.launch {
+                            try {
+                                MajBase.installer(context, store, dispo) { etape ->
+                                    baseMessage = etape
+                                }
+                                baseLe = store.baseLe()
+                                baseDispo = MajBase.disponible()
+                                baseMessage = null
+                                Toast.makeText(
+                                    context,
+                                    "Base mise à jour : ${baseLe ?: dispo.baseLe}.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            } catch (e: Exception) {
+                                baseMessage = e.message ?: "Mise à jour impossible."
+                            } finally {
+                                majBaseEnCours = false
+                            }
+                        }
+                    },
+                    enabled = !majBaseEnCours,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (majBaseEnCours) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (majBaseEnCours) "Mise à jour en cours…" else "Mettre à jour la base")
+                }
+            }
+        }
+        baseMessage?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall)
+        }
+        Text(
+            "Seules les données des médicaments sont remplacées. Ton armoire et tes " +
+                "rappels ne sont pas touchés.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         SectionTitre("Mise à jour")
         Text(
             "Seule la vérification de mise à jour utilise Internet. " +
@@ -189,6 +272,16 @@ fun SettingsScreen() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+
+        // Repli si l'installation automatique est bloquée par le téléphone.
+        TextButton(
+            onClick = { ouvrirLien("https://github.com/ClawFabriceH92/armoire/releases/latest") },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Ouvrir la page de téléchargement")
         }
 
         update?.let { info ->

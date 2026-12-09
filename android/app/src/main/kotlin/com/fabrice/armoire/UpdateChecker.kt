@@ -1,8 +1,11 @@
 package com.fabrice.armoire
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -113,7 +116,52 @@ object UpdateChecker {
     /** Télécharge puis lance l'installateur (à appeler depuis un coroutine de l'UI). */
     suspend fun installerMiseAJour(context: Context, info: UpdateInfo) {
         val fichier = withContext(Dispatchers.IO) { download(context, info) }
+        verifierApk(context, fichier)
         install(context, fichier)
+    }
+
+    /**
+     * Contrôles avant de lancer l'installateur : le fichier doit être un APK
+     * lisible, porter le bon nom de paquet et la même signature que l'app
+     * installée. Sans ça Android échoue avec « application non installée »,
+     * sans explication utile.
+     */
+    private fun verifierApk(context: Context, fichier: File) {
+        val pm = context.packageManager
+        val archive = if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageArchiveInfo(fichier.path, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(fichier.path, 0)
+        } ?: throw IllegalStateException("Le fichier téléchargé n'est pas un APK valide.")
+
+        if (archive.packageName != context.packageName) {
+            throw IllegalStateException("APK d'une autre application, installation refusée.")
+        }
+        val empreinteTelechargee = empreinteSignature(context, fichier.path)
+        val empreinteInstallee = empreinteSignature(context, null)
+        if (empreinteTelechargee != null && empreinteInstallee != null &&
+            empreinteTelechargee != empreinteInstallee
+        ) {
+            throw IllegalStateException(
+                "Signature différente de l'application installée : désinstalle l'ancienne " +
+                    "version puis installe celle-ci à la main.",
+            )
+        }
+    }
+
+    private fun empreinteSignature(context: Context, cheminApk: String?): String? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        val pm = context.packageManager
+        val info = if (cheminApk != null) {
+            pm.getPackageArchiveInfo(cheminApk, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        }
+        val signataire = info?.signingInfo?.apkContentsSigners?.firstOrNull() ?: return null
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(signataire.toByteArray())
+            .joinToString("") { "%02x".format(it) }
     }
 
     /** Lance l'installateur, ou ouvre le réglage « installer des applis inconnues ». */
@@ -141,6 +189,12 @@ object UpdateChecker {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            throw IllegalStateException(
+                "Aucun installateur disponible. Télécharge l'APK depuis la page GitHub.",
+            )
+        }
     }
 }

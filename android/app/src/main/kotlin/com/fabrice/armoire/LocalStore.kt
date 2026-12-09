@@ -792,6 +792,65 @@ class LocalStore(private val context: Context) {
         }
     }
 
+    /** Date de la base de référence installée (AAAA-MM-JJ), null si inconnue. */
+    suspend fun baseLe(): String? = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        runCatching {
+            db.rawQuery("SELECT valeur FROM meta WHERE cle='base_le'", null).use { c ->
+                if (c.moveToFirst()) c.stringOrNull(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun colonnesDe(db: SQLiteDatabase, schema: String, table: String): List<String> {
+        val liste = ArrayList<String>()
+        db.rawQuery("PRAGMA $schema.table_info($table)", null).use { c ->
+            while (c.moveToNext()) c.stringOrNull(1)?.let { liste.add(it) }
+        }
+        return liste
+    }
+
+    /**
+     * Remplace les tables de référence (médicaments, présentations, fiches) par
+     * celles d'une base téléchargée. L'armoire de l'utilisateur n'est pas
+     * touchée : seules les tables de référence sont vidées puis rechargées,
+     * dans une transaction, après vérification que les schémas sont identiques.
+     */
+    suspend fun installerBaseReference(nouvelle: File): Unit = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        db.execSQL("ATTACH DATABASE ? AS neuve", arrayOf(nouvelle.path))
+        try {
+            TABLES_REFERENCE.forEach { table ->
+                val locales = colonnesDe(db, "main", table)
+                val neuves = colonnesDe(db, "neuve", table)
+                if (locales.isEmpty() || neuves.isEmpty() || locales != neuves) {
+                    throw ArmoireException(
+                        500,
+                        "Base incompatible (table $table). Réinstalle l'application.",
+                    )
+                }
+            }
+            db.beginTransaction()
+            try {
+                TABLES_REFERENCE.forEach { table ->
+                    val cols = colonnesDe(db, "main", table).joinToString(",")
+                    db.execSQL("DELETE FROM main.$table")
+                    db.execSQL("INSERT INTO main.$table ($cols) SELECT $cols FROM neuve.$table")
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            if (colonnesDe(db, "neuve", "meta").isNotEmpty()) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS meta (cle TEXT PRIMARY KEY, valeur TEXT)")
+                db.execSQL("DELETE FROM meta")
+                db.execSQL("INSERT INTO meta(cle, valeur) SELECT cle, valeur FROM neuve.meta")
+            }
+        } finally {
+            runCatching { db.execSQL("DETACH DATABASE neuve") }
+        }
+    }
+
     /**
      * Ajoute une boîte depuis une ordonnance : le CIS vient de la lecture, la
      * date de péremption n'est pas connue (l'utilisateur la complétera dans
@@ -1052,6 +1111,10 @@ class LocalStore(private val context: Context) {
 
     companion object {
         private const val NOM_BASE = "armoire.db"
+
+        /** Tables de référence remplacées lors d'une mise à jour de la base. */
+        private val TABLES_REFERENCE =
+            listOf("medicament", "presentation", "composition", "fiche", "mots_cles")
         private const val TAILLE_MINIMALE = 1_000_000L
         private const val VERSION_BASE = 3
         private const val FORMAT_DATE = "yyyy-MM-dd HH:mm:ss"

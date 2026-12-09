@@ -70,6 +70,7 @@ CREATE TABLE fiche (
     source_url TEXT
 );
 CREATE TABLE mots_cles (cis TEXT PRIMARY KEY, texte TEXT NOT NULL);
+CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT);
 CREATE INDEX idx_mots_cis ON mots_cles(cis);
 CREATE TABLE boite (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,6 +192,16 @@ def main() -> None:
     print(f"fiches        : {len(fiches)} (dont {len(mots)} indexées pour les symptômes)")
     print(f"  moment de prise extrait : {n_moment}")
     print(f"  dose maximale extraite  : {n_dose}")
+
+    # Date de la base de référence : sert à l'app pour comparer avec la
+    # version publiée et proposer une mise à jour.
+    import datetime
+    base_le = datetime.date.fromtimestamp(SRC.stat().st_mtime).isoformat()
+    dst.execute("INSERT OR REPLACE INTO meta(cle, valeur) VALUES ('base_le', ?)", (base_le,))
+    dst.execute(
+        "INSERT OR REPLACE INTO meta(cle, valeur) VALUES ('medicaments', ?)",
+        (str(len(meds)),),
+    )
 
     dst.commit()
     dst.execute("VACUUM")

@@ -8,6 +8,9 @@ LOG="data/maj-$(date +%Y%m%d).log"
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') mise à jour BDPM"
   ./venv/bin/python server/build_db.py --force-download
   ./venv/bin/python server/crawl_indications.py --workers 6
+  # Base embarquée + publication pour le bouton « Mettre à jour la base »
+  ./venv/bin/python tools/build_android_db.py
+  ./venv/bin/python tools/publish_db.py
   echo "=== terminé $(date '+%H:%M:%S')"
 } >> "$LOG" 2>&1
 # Ne garde que 30 jours de journaux

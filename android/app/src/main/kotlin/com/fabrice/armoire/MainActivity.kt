@@ -281,7 +281,7 @@ private fun ArmoireRoot() {
                     onOuvrirOrdonnance = { ordonnanceOuverte = true },
                 )
 
-                else -> SettingsScreen()
+                else -> SettingsScreen(store)
             }
         }
     }
