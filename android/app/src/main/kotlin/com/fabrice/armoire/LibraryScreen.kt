@@ -201,7 +201,10 @@ fun LibraryScreen(
                 val boite = reglage.boite
                 val quantite = reglage.quantite.trim().ifBlank { null }
                 // La date de début sert à afficher « jour 3/7 » dans la notification.
-                val debut = java.time.LocalDate.now().toString()
+                // On la conserve si le traitement a déjà commencé : la modifier
+                // ferait repartir le compteur à « jour 1 » et repousserait la fin.
+                val debut = boite.rappelDebut?.takeIf { it.isNotBlank() }
+                    ?: java.time.LocalDate.now().toString()
                 val heures = reglage.heures.ifEmpty { listOf(reglage.heure) }
                 store.mettreAJourRappel(
                     boite.id, reglage.heure, true, quantite, reglage.jours, debut, heures,
@@ -454,7 +457,8 @@ fun LibraryScreen(
                 }
                 Text(
                     buildString {
-                        append("Rappel chaque jour à ${boite.rappelHeure ?: "?"}, $duree.")
+                        val moments = boite.rappelHeures.ifEmpty { listOf(boite.rappelHeure ?: "?") }
+                        append("Rappel chaque jour à ${moments.joinToString(", ")}, $duree.")
                         if (!quantite.isNullOrBlank()) append("\nQuantité : $quantite")
                     },
                 )
@@ -498,7 +502,14 @@ fun LibraryScreen(
                         heure = choisie,
                         quantite = boite.rappelQuantite.orEmpty(),
                         jours = boite.rappelJours,
-                        heures = boite.rappelHeures.ifEmpty { listOf(choisie) },
+                        // Remplace l'ancienne heure par celle choisie : sans cela,
+                        // une nouvelle heure n'entrait jamais dans une liste déjà
+                        // remplie et l'écran affichait une heure non programmée.
+                        heures = Rappels.heuresApresModification(
+                            boite.rappelHeures,
+                            boite.rappelHeure,
+                            choisie,
+                        ),
                     )
                 }) { Text("Suivant") }
             },
