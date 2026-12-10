@@ -49,9 +49,16 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Aucune page web n'a besoin d'appeler l'API : par défaut, aucune origine
+    # n'est autorisée. Pour un usage web ponctuel, renseigner
+    # ARMOIRE_CORS_ORIGINS (liste séparée par des virgules).
+    allow_origins=[
+        origine.strip()
+        for origine in os.environ.get("ARMOIRE_CORS_ORIGINS", "").split(",")
+        if origine.strip()
+    ],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["X-API-Key", "Content-Type"],
 )
 
 
@@ -62,14 +69,19 @@ def conn() -> sqlite3.Connection:
 
 
 def auth(x_api_key: Optional[str] = Header(default=None)) -> str:
-    """Clé optionnelle : le serveur n'écoute qu'en LAN et sur le VPN (UFW).
+    """Clé obligatoire : l'API lit et modifie des données de santé.
 
-    - sans clé  → compte par défaut « fabrice »
-    - clé valide → compte associé (permet plusieurs utilisateurs)
-    - clé fausse → 401
+    L'absence de clé n'est plus un compte par défaut. Le serveur n'écoute
+    qu'en LAN/VPN, mais tout appareil du réseau pouvait sinon lire et modifier
+    l'armoire. Une clé absente ou fausse est refusée.
     """
+    if not API_KEYS:
+        raise HTTPException(
+            status_code=503,
+            detail="Aucune clé API configurée (ARMOIRE_API_KEYS)",
+        )
     if not x_api_key:
-        return "fabrice"
+        raise HTTPException(status_code=401, detail="Clé API manquante")
     if x_api_key in API_KEYS:
         return API_KEYS[x_api_key]
     raise HTTPException(status_code=401, detail="Clé API invalide")
@@ -204,7 +216,7 @@ def bibliotheque(utilisateur: str) -> dict[str, dict]:
 class BoiteIn(BaseModel):
     code: str = Field(..., description="CIP13, CIP7 ou CIS scanné")
     peremption: str = Field(..., description="Date de péremption AAAA-MM")
-    quantite: int = 1
+    quantite: int = Field(1, ge=1, le=10_000)
     note: str | None = None
 
 
@@ -311,10 +323,9 @@ def search(
             sql += " AND m.sur_ordonnance = 0"
         # La priorité au sans ordonnance doit être appliquée AVANT la troncature :
         # trier en Python après un LIMIT ne verrait que les meilleurs scores bruts.
-        if symptome:
-            sql += " ORDER BY m.sur_ordonnance ASC, score LIMIT ?"
-        else:
-            sql += " ORDER BY score, m.sur_ordonnance LIMIT ?"
+        # Une seule règle de classement pour les deux modes (et la même que
+        # l'app) : sans ordonnance d'abord, puis la pertinence.
+        sql += " ORDER BY m.sur_ordonnance ASC, score LIMIT ?"
         params.append(limite)
         rows = c.execute(sql, params).fetchall()
         lib = bibliotheque(utilisateur)
