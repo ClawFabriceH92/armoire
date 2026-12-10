@@ -527,7 +527,7 @@ fun ScanScreen(
 
 /**
  * Analyseur ML Kit : ne remonte qu'un code numérique plausible (CIP7/CIS/CIP13),
- * avec un anti-rebond pour éviter les appels serveur en rafale.
+ * avec un anti-rebond pour éviter les recherches en rafale.
  */
 private class AnalyseurCodeBarres(
     private val scanner: com.google.mlkit.vision.barcode.BarcodeScanner,

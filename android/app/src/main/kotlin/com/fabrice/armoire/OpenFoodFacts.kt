@@ -33,7 +33,7 @@ data class ProduitExterne(
 object OpenFoodFacts {
 
     private const val BASE = "https://world.openfoodfacts.org/api/v2/product/"
-    private const val USER_AGENT = "Armoire/2.1 (Android)"
+    private val USER_AGENT = "Armoire/${BuildConfig.VERSION_NAME} (Android)"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
