@@ -19,3 +19,6 @@ keystore.properties
 
 # Base embarquée : générée par tools/build_android_db.py, trop lourde pour git
 android/app/src/main/assets/*.db
+
+# Artefacts Kotlin 2 (dossier local au module android)
+android/.kotlin/

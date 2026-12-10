@@ -65,8 +65,8 @@ fun SearchScreen(
 
     fun chercher() {
         val q = requete.trim()
-        if (q.length < 2) {
-            erreur = "Saisis au moins 2 caractères."
+        if (q.length < LocalStore.LONGUEUR_MIN_RECHERCHE) {
+            erreur = "Saisis au moins ${LocalStore.LONGUEUR_MIN_RECHERCHE} caractères."
             return
         }
         focus.clearFocus()

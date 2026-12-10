@@ -241,8 +241,9 @@ fun SettingsScreen(store: LocalStore) {
 
         SectionTitre("Mise à jour")
         Text(
-            "Seule la vérification de mise à jour utilise Internet. " +
-                "Les mises à jour sont téléchargées depuis les releases GitHub du projet.",
+            "Internet sert à trois choses : vérifier la mise à jour, télécharger " +
+                "une nouvelle base de médicaments, et identifier un produit non " +
+                "médicamenteux scanné. Les mises à jour viennent des releases GitHub du projet.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

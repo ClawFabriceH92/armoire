@@ -65,7 +65,9 @@ object Rappels {
         quantite: String? = null,
         jours: Int = 0,
         debut: String? = null,
-        heures: List<String> = emptyList(),
+        // Obligatoire, sans valeur par défaut : un appelant qui oublie les
+        // heures d'un traitement multi-prises ne compile plus (cf. BootReceiver).
+        heures: List<String>,
     ) {
         val liste = (if (heures.isEmpty()) listOf(heure) else heures)
             .map { it.trim() }
@@ -96,6 +98,23 @@ object Rappels {
         }
         return calendrier.timeInMillis
     }
+
+    /**
+     * Remplace l'ancienne heure par la nouvelle dans la liste des prises.
+     * Utilisé quand l'utilisateur modifie l'heure d'un traitement existant :
+     * sans ce remplacement, la nouvelle heure n'entrait jamais dans une liste
+     * déjà remplie et l'écran affichait une heure non programmée.
+     */
+    fun heuresApresModification(
+        heures: List<String>,
+        ancienne: String?,
+        nouvelle: String,
+    ): List<String> =
+        (heures - ancienne.orEmpty())
+            .plus(nouvelle)
+            .distinct()
+            .sorted()
+            .ifEmpty { listOf(nouvelle) }
 
     fun reporter(
         context: Context,
@@ -220,6 +239,20 @@ object Rappels {
         }
     }
 
+    /** Version affichée sur l'écran verrouillé : ni nom, ni quantité, ni jour. */
+    private fun notificationPublique(
+        context: Context,
+        ouverture: PendingIntent,
+    ): android.app.Notification =
+        NotificationCompat.Builder(context, CANAL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Rappel de prise")
+            .setContentText("Ouvre l'application pour voir le détail.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(ouverture)
+            .build()
+
     fun notifier(
         context: Context,
         boiteId: Int,
@@ -293,6 +326,10 @@ object Rappels {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(ouverture)
+            // Le nom du médicament révèle une pathologie : sur l'écran
+            // verrouillé, on n'affiche qu'un libellé neutre.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(notificationPublique(context, ouverture))
             .addAction(0, "J'ai pris", pris)
             .addAction(0, "Reporter 15 min", reporter)
             .build()

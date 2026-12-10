@@ -128,6 +128,9 @@ fun OrdonnanceScreen(
                 erreur = "Lecture impossible : ${e.message ?: "erreur inconnue"}"
             } finally {
                 ocrEnCours = false
+                // La photo d'ordonnance est une donnée de santé : on ne la
+                // conserve pas une fois le texte reconnu.
+                runCatching { fichier.delete() }
             }
         }
     }
@@ -172,7 +175,19 @@ fun OrdonnanceScreen(
 
     val permissionNotifications = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { creer(lignes, store, context, scope, onTermine) { creation = it } }
+    ) { accordee ->
+        // On crée les boîtes dans tous les cas (l'utilisateur l'a demandé),
+        // mais un refus doit être dit : sinon les rappels seraient muets.
+        creer(lignes, store, context, scope, onTermine) { creation = it }
+        if (!accordee) {
+            Toast.makeText(
+                context,
+                "Traitements créés, mais les notifications sont refusées : " +
+                    "les rappels ne s'afficheront pas.",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -424,7 +439,10 @@ private fun creer(
                         ajout.id,
                         heures.first(),
                         ligne.nom,
-                        ligne.cis,
+                        // Le CIS réellement stocké, pas la correspondance
+                        // proposée : sinon le journal de prises référence un
+                        // médicament que la boîte ne porte pas.
+                        ajout.cis,
                         quantite,
                         jours,
                         debut,

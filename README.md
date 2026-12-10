@@ -11,38 +11,51 @@ péremptions.
 - **Posologie** : rubrique 4.2 du RCP.
 - **Notice** : lien direct vers la fiche officielle.
 - **Sans ordonnance** : filtre officiel, 2 083 médicaments commercialisés sans condition de prescription.
-- **Recherche par nom** : dénomination et substance active, tolérante aux fautes.
-- **Recherche par symptôme** : index plein texte des indications, avec traduction des
+- **Recherche par nom** : dénomination et substance active.
+- **Recherche par symptôme** : index des indications, avec traduction des
   expressions courantes (« brûlures d'estomac » → pyrosis, reflux).
 - **Armoire** : boîtes enregistrées avec péremption, statut `ok` / `bientot` / `perime`,
   et croisement automatique avec les résultats de recherche.
 
 ## Architecture
 
+L'application Android est **autonome** : la base BDPM est embarquée dans l'APK
+(`android/app/src/main/assets/armoire.db`). Elle n'appelle aucun serveur.
+
 ```
-Android (Kotlin/Compose, ML Kit hors ligne)
-   │  scan EAN-13
-   ▼
-API FastAPI (port 8807)  ──►  SQLite (data/armoire.db)
-   │                              ├─ medicament / presentation (BDPM)
-   │                              ├─ fiche (indications, posologie)
-   │                              ├─ recherche (FTS5)
-   │                              └─ boite (armoire + péremptions)
-   ▼
-BDPM (base-donnees-publique.medicaments.gouv.fr) — import quotidien
+Android (Kotlin/Compose, ML Kit hors ligne) ──► SQLite embarquée
+        │                                        ├─ medicament / presentation (BDPM)
+        │                                        ├─ fiche (indications, posologie)
+        │                                        ├─ mots_cles (recherche symptôme)
+        │                                        └─ boite / prise (armoire)
+        └─ Internet : mise à jour de l'APK et de la base, repli Open Food Facts
 ```
 
-## Serveur
+`tools/` et `server/` forment l'**atelier de fabrication de la base** :
+`tools/build_android_db.py` produit l'asset embarqué. L'API FastAPI de
+`server/app.py` n'a aucun client dans l'application : elle n'est pas nécessaire
+au fonctionnement de l'APK et reste optionnelle.
+
+## Atelier de fabrication de la base
 
 ```bash
 python3 -m venv venv && ./venv/bin/pip install fastapi "uvicorn[standard]"
 python3 server/build_db.py            # import BDPM (fichiers officiels)
 python3 server/crawl_indications.py   # indications + posologie (14 620 CIS)
-./venv/bin/uvicorn server.app:app --host 0.0.0.0 --port 8807
+python3 tools/build_android_db.py     # base embarquée dans l'APK
 ```
 
-Clé API : `/root/.secrets/armoire.env` (`ARMOIRE_API_KEYS=utilisateur:clé`), transmise
-dans l'en-tête `X-API-Key`. Plusieurs utilisateurs = plusieurs paires séparées par des virgules.
+## API optionnelle (LAN)
+
+```bash
+ARMOIRE_API_KEYS="fabrice:clé" ./venv/bin/uvicorn server.app:app --host 0.0.0.0 --port 8807
+```
+
+La clé est **obligatoire** (`X-API-Key`) : sans clé configurée l'API répond 503,
+et une requête sans clé ou avec une clé fausse répond 401. Les clés vivent dans
+`/root/.secrets/armoire.env` (`ARMOIRE_API_KEYS=utilisateur:clé`). Le CORS est
+fermé par défaut ; renseigner `ARMOIRE_CORS_ORIGINS` si une page web doit
+appeler l'API.
 
 ## Endpoints
 

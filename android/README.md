@@ -4,10 +4,10 @@ Scanner le code-barres d'une boîte de médicament, consulter sa fiche (indicati
 posologie, notice) et suivre les péremptions de l'armoire personnelle.
 
 **Application 100 % autonome pour les médicaments** : la base BDPM est embarquée
-dans l'APK. Aucun serveur, aucune clé API. Internet n'est utilisé que pour la
-vérification de mise à jour et, si un code scanné n'est pas un médicament, pour
-le repli Open Food Facts. La reconnaissance de texte sur photo (OCR) est
-entièrement hors ligne.
+dans l'APK. Aucun serveur, aucune clé API. Internet sert à trois choses : la
+vérification de mise à jour de l'APK, le téléchargement d'une nouvelle base de
+médicaments, et le repli Open Food Facts quand un code scanné n'est pas un
+médicament. La reconnaissance de texte sur photo (OCR) est entièrement hors ligne.
 
 - Package : `com.fabrice.armoire`
 - minSdk 26 · compileSdk/targetSdk 35 · Kotlin + Jetpack Compose (Material 3)
@@ -41,14 +41,17 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
 2. **Fiche** — nom en 22 sp, forme et dosage, badge d'ordonnance, carte
    « En pratique » (moment de prise et dose maximale, verbatim du RCP) puis deux
    cartes « À quoi ça sert » et « Posologie ». Le texte RCP est mis en forme
-   (puces, sous-titres, libellés) sans jamais perdre ni tronquer un mot ; repli à
+   (puces, sous-titres, libellés) sans perdre de mot ; les rubriques de plus de
+   2 500 caractères sont coupées sur une fin de phrase et signalées par
+   « […] » (le lien « Voir la notice » donne le texte intégral). Repli à
    8 lignes avec « Lire la suite » quand la rubrique est longue. Barre d'actions
    fixe en bas : « Voir la notice » et « Ajouter à mon armoire ». Bouton
    « J'ai pris » quand le médicament est dans l'armoire, avec dernière prise et
    compteur de la semaine.
-3. **Recherche** — nom (ET entre les mots), symptôme via `mots_cles`, expressions
-   courantes traduites (« brûlures d'estomac » → pyrosis reflux), filtre
-   « sans ordonnance uniquement », extraits avec le terme en gras.
+3. **Recherche** — nom, substance active (`composition`), symptôme via
+   `mots_cles`, expressions courantes traduites (« brûlures d'estomac » →
+   pyrosis reflux), filtre « sans ordonnance uniquement », extraits avec le
+   terme en gras.
 4. **Armoire** — boîtes triées par péremption, couleurs (périmé / < 2 mois / valide),
    appui long pour retirer après confirmation. Bouton « + Ajouter » pour un
    produit hors base (parapharmacie, vétérinaire, boîte étrangère) : nom
@@ -64,7 +67,7 @@ et doit être placé dans `app/src/main/assets/armoire.db` avant la compilation.
 
 Uniquement lorsqu'un code scanné est absent de la base médicament, l'application
 interroge `https://world.openfoodfacts.org/api/v2/product/{code}.json`
-(User-Agent `Armoire/2.1 (Android)`, timeout 5 s). Si le produit existe, une carte
+(User-Agent `Armoire/<versionName> (Android)`, timeout 5 s). Si le produit existe, une carte
 affiche nom, marque, quantité, le badge « Complément alimentaire ou produit non
 médicamenteux » et le bandeau **« Donnée non issue de la BDPM »**. L'ajout crée
 une boîte avec `cis = NULL`, `cip13 = code`, `libelle = "<nom> <marque>"`.
@@ -99,14 +102,14 @@ l'alarme exacte n'est pas autorisée), une notification avec les actions
 « J'ai pris » et « Reporter 15 min », et sont reprogrammés au redémarrage
 (`BOOT_COMPLETED`).
 
-## Migration v1 → v2
+## Migration de la base locale
 
-À l'ouverture, `PRAGMA user_version` est comparé à 2. Si la base locale est une
-v1, l'application exporte `boite` et `prise` en JSON, remplace la base par
-l'asset v2, réimporte les lignes avec leurs identifiants, puis passe
-`user_version = 2`. Une sauvegarde de l'ancienne base est conservée jusqu'au
-succès ; en cas d'échec elle est restaurée et l'écran de préparation affiche une
-erreur avec « Réessayer ».
+À l'ouverture, `PRAGMA user_version` est comparé à `VERSION_BASE` (3). Si la base
+locale est plus ancienne, l'application exporte `boite` et `prise` en JSON,
+remplace la base par l'asset courant, réimporte les lignes avec leurs
+identifiants, puis écrit `user_version = VERSION_BASE`. Une sauvegarde de
+l'ancienne base (`.v1.bak`) est conservée jusqu'au succès ; en cas d'échec elle
+est restaurée et l'écran de préparation affiche une erreur avec « Réessayer ».
 
 ## Compiler
 

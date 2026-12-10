@@ -66,7 +66,13 @@ class LocalStore(private val context: Context) {
                 sauvegarde.delete()
             }
         }
-        if (!cible.exists() || cible.length() < TAILLE_MINIMALE) {
+        if (!cible.exists()) {
+            copierAssetVers(cible)
+        } else if (cible.length() < TAILLE_MINIMALE) {
+            // Base tronquée ou corrompue : on ne l'efface pas en silence.
+            // L'utilisateur peut au moins récupérer le fichier en cas de besoin.
+            val corrompue = File(cible.path + ".corrompue.bak")
+            runCatching { cible.renameTo(corrompue) }
             copierAssetVers(cible)
         } else if (lireVersion(cible) < VERSION_BASE) {
             migrerVersV2(cible)
@@ -475,22 +481,46 @@ class LocalStore(private val context: Context) {
             }
         }
         val mots = requete.split(" ")
-            .filter { it.length >= 3 && it !in STOPWORDS }
+            .filter { it.length >= LONGUEUR_MIN_RECHERCHE && it !in STOPWORDS }
             .distinct()
         if (mots.isEmpty()) {
             return@withContext SearchResponse(emptyList(), false, q, 0)
         }
-        val estSymptome = mots.any { it in MOTS_SYMPTOMES }
         val max = limite.coerceIn(1, 100)
         val notices = bibliothequeParCis(db)
 
-        val resultats = if (estSymptome) {
+        // Le mode « symptôme » se décide sur la présence réelle du mot dans
+        // l'index des indications, pas sur une liste fermée de vocabulaire :
+        // une expression comme « mal au ventre » (→ « abdominale ») trouvait
+        // sinon uniquement dans les noms et ne renvoyait rien.
+        val estSymptome = mots.any { symptomeIndexe(db, it) }
+        val parSymptome = if (estSymptome) {
             rechercherParSymptome(db, mots, sansOrdonnanceUniquement, max, notices)
         } else {
-            rechercherParNom(db, mots, sansOrdonnanceUniquement, max, notices)
+            emptyList()
         }
-        SearchResponse(resultats, estSymptome, q, resultats.size)
+        val parNom = if (parSymptome.isEmpty()) {
+            rechercherParNom(db, mots, sansOrdonnanceUniquement, max, notices)
+        } else {
+            emptyList()
+        }
+        // Filet de sécurité : un symptôme absent de l'index (mais présent dans
+        // un nom) reste cherché dans les noms, et inversement.
+        val secours = if (!estSymptome && parNom.isEmpty()) {
+            rechercherParSymptome(db, mots, sansOrdonnanceUniquement, max, notices)
+        } else {
+            emptyList()
+        }
+        val resultats = (parSymptome + parNom + secours).distinctBy { it.cis }.take(max)
+        SearchResponse(resultats, parSymptome.isNotEmpty(), q, resultats.size)
     }
+
+    /** Vrai si ce mot (ou son pluriel) figure dans l'index des indications. */
+    private fun symptomeIndexe(db: SQLiteDatabase, mot: String): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM mots_cles WHERE texte LIKE ? LIMIT 1",
+            arrayOf("% $mot%"),
+        ).use { it.moveToFirst() }
 
     private fun rechercherParNom(
         db: SQLiteDatabase,
@@ -521,7 +551,21 @@ class LocalStore(private val context: Context) {
             liste
         }
 
-        return brutes.map { (cis, nom, infos) ->
+        // L'écran annonce aussi la recherche par substance : on complète par la
+        // table composition quand la recherche par nom ne remplit pas la page.
+        val parSubstance = if (brutes.size < limite) {
+            medicamentsParSubstance(
+                db,
+                mots,
+                sansOrdonnance,
+                limite - brutes.size,
+                brutes.map { it.first }.toSet(),
+            )
+        } else {
+            emptyList()
+        }
+
+        return (brutes + parSubstance).map { (cis, nom, infos) ->
             SearchResult(
                 cis = cis,
                 denomination = nom,
@@ -533,6 +577,56 @@ class LocalStore(private val context: Context) {
         }
     }
 
+    /**
+     * Médicaments dont une substance active contient le mot cherché.
+     * Une seule substance à la fois : avec plusieurs mots (« paracétamol
+     * codéine »), une correspondance partielle renverrait tous les produits
+     * de chaque substance.
+     */
+    private fun medicamentsParSubstance(
+        db: SQLiteDatabase,
+        mots: List<String>,
+        sansOrdonnance: Boolean,
+        limite: Int,
+        exclus: Set<String>,
+    ): List<Triple<String, String, Pair<String?, Boolean>>> {
+        if (mots.size != 1 || limite <= 0) return emptyList()
+        val mot = mots.first()
+        val cis = LinkedHashSet<String>()
+        db.rawQuery("SELECT cis, substance FROM composition", null).use { c ->
+            while (c.moveToNext() && cis.size < limite * 4) {
+                val substance = normaliser(c.stringOrNull(1) ?: "")
+                if (substance.isNotBlank() && substance.contains(mot)) {
+                    val identifiant = c.stringOrNull(0)
+                    if (identifiant != null && identifiant !in exclus) cis.add(identifiant)
+                }
+            }
+        }
+        if (cis.isEmpty()) return emptyList()
+
+        val placeholders = cis.joinToString(",") { "?" }
+        var sql = "SELECT cis, denomination, forme, sur_ordonnance FROM medicament " +
+            "WHERE cis IN ($placeholders)"
+        if (sansOrdonnance) sql += " AND sur_ordonnance = 0"
+        sql += " ORDER BY sur_ordonnance ASC, denomination LIMIT ?"
+        val args = cis.toMutableList()
+        args.add(limite.toString())
+
+        return db.rawQuery(sql, args.toTypedArray()).use { c ->
+            val liste = ArrayList<Triple<String, String, Pair<String?, Boolean>>>()
+            while (c.moveToNext()) {
+                liste.add(
+                    Triple(
+                        c.getString(0),
+                        c.getString(1) ?: "Médicament",
+                        (c.stringOrNull(2) to (c.getInt(3) == 0)),
+                    )
+                )
+            }
+            liste
+        }
+    }
+
     private fun rechercherParSymptome(
         db: SQLiteDatabase,
         mots: List<String>,
@@ -541,7 +635,7 @@ class LocalStore(private val context: Context) {
         notices: Map<String, DansBibliotheque>,
     ): List<SearchResult> {
         val likes = mots.joinToString(" OR ") { "k.texte LIKE ?" }
-        val args = mots.map { "% $it %" }.toTypedArray()
+        val args = mots.map { "% $it%" }.toTypedArray()
         var sql = """
             SELECT m.cis, m.denomination, m.forme, m.sur_ordonnance, k.texte
             FROM mots_cles k
@@ -576,12 +670,17 @@ class LocalStore(private val context: Context) {
 
         return lignes
             .map { ligne ->
-                ligne to mots.count { ligne.texte.contains(" $it ") }
+                // Correspondance sur le début du mot : « abdominale » doit
+                // retrouver « abdominales » dans les indications.
+                val motsTexte = ligne.texte.split(" ")
+                ligne to mots.count { mot -> motsTexte.any { it.startsWith(mot) } }
             }
             .filter { it.second > 0 }
+            // Même règle que la recherche par nom et que le serveur : sans
+            // ordonnance d'abord, puis la pertinence, puis l'alphabétique.
             .sortedWith(
-                compareByDescending<Pair<Ligne, Int>> { it.second }
-                    .thenBy { if (it.first.sansOrdonnance) 0 else 1 }
+                compareBy<Pair<Ligne, Int>> { if (it.first.sansOrdonnance) 0 else 1 }
+                    .thenByDescending { it.second }
                     .thenBy { it.first.nom }
             )
             .take(limite)
@@ -625,7 +724,7 @@ class LocalStore(private val context: Context) {
         if (texte.isNullOrBlank()) return null
         val normalise = texte.replace(Regex("\\s+"), " ")
         for (mot in mots) {
-            val index = normalise.indexOf(" $mot ")
+            val index = normalise.indexOf(" $mot")
             if (index < 0) continue
             val debut = index + 1
             val fenetreDebut = (debut - 60).coerceAtLeast(0)
@@ -1104,12 +1203,18 @@ class LocalStore(private val context: Context) {
             }
         }
         return sansAccents
-            .replace(Regex("[^a-z0-9]+"), " ")
+            .replace(NON_ALNUM, " ")
             .trim()
-            .replace(Regex(" +"), " ")
+            .replace(ESPACES, " ")
     }
 
     companion object {
+        /** Seuil partagé avec l'écran de recherche (SearchScreen). */
+        const val LONGUEUR_MIN_RECHERCHE = 2
+
+        private val NON_ALNUM = Regex("[^a-z0-9]+")
+        private val ESPACES = Regex(" +")
+
         private const val NOM_BASE = "armoire.db"
 
         /** Tables de référence remplacées lors d'une mise à jour de la base. */
@@ -1202,17 +1307,6 @@ class LocalStore(private val context: Context) {
             "pommade", "lotion", "creme", "comprime", "gelule", "sirop",
             "suspension", "suppositoire", "sachet", "collyre", "spray",
             "poudre", "solution",
-        )
-
-        /** Mots qui déclenchent la recherche dans les indications (mots_cles). */
-        private val MOTS_SYMPTOMES = setOf(
-            "cephalee", "migraine", "pharyngite", "angine", "pyrosis", "reflux", "rhinite",
-            "rhinorrhee", "toux", "fievre", "diarrhee", "constipation", "nausee", "vomissement",
-            "insomnie", "anxiete", "angoisse", "allergie", "prurit", "cystite", "dysmenorrhee",
-            "lombalgie", "otalgie", "odontalgie", "aphte", "hemorroide", "mycose", "acne",
-            "crampe", "asthenie", "vertige", "insuffisance", "veineuse", "secheresse", "xerose",
-            "conjonctivite", "gastrite", "aigreur", "ballonnement", "flatulence", "colique",
-            "bronchite", "sinusite", "eczema", "dermite", "erytheme", "brulure", "plaie",
         )
     }
 }
