@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -43,7 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -111,11 +114,20 @@ private fun ArmoireRoot() {
 
     var miseAJour by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var telechargement by remember { mutableStateOf(false) }
+    var baseMiseAJour by remember { mutableStateOf<Int?>(null) }
 
     // Vérification silencieuse au démarrage.
     LaunchedEffect(Unit) {
         val info = UpdateChecker.latestOrNull()
         if (info?.isNewer == true) miseAJour = info
+    }
+
+    // Base médicaments : vérifiée au plus une fois par 24 h, téléchargée et
+    // installée en arrière-plan. Jamais bloquant : en cas d'échec, silence et
+    // nouvelle tentative au prochain lancement après le délai.
+    LaunchedEffect(Unit) {
+        val nombre = runCatching { MajBase.verifierAuLancement(context, store) }.getOrNull()
+        if (nombre != null && nombre > 0) baseMiseAJour = nombre
     }
 
     val installer: (UpdateChecker.UpdateInfo) -> Unit = { info ->
@@ -201,12 +213,8 @@ private fun ArmoireRoot() {
 
     Scaffold(
         topBar = {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding(),
-            ) {
+            Column(Modifier.fillMaxWidth()) {
+                BarreApplication()
                 miseAJour?.let { info ->
                     BandeauMiseAJour(
                         info = info,
@@ -215,6 +223,12 @@ private fun ArmoireRoot() {
                         onFermer = {
                             if (!telechargement) miseAJour = null
                         },
+                    )
+                }
+                baseMiseAJour?.let { nombre ->
+                    BandeauBase(
+                        medicaments = nombre,
+                        onFermer = { baseMiseAJour = null },
                     )
                 }
             }
@@ -282,6 +296,74 @@ private fun ArmoireRoot() {
                 )
 
                 else -> SettingsScreen(store)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarreApplication() {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+        ) {
+            Text(
+                "Armoire",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Médicaments · ordonnance · rappels",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Retour discret après une mise à jour automatique de la base : il s'efface
+ * seul au bout de quelques secondes et ne bloque aucune action.
+ */
+@Composable
+private fun BandeauBase(medicaments: Int, onFermer: () -> Unit) {
+    LaunchedEffect(Unit) {
+        delay(8000)
+        onFermer()
+    }
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "Base médicaments mise à jour (" +
+                    "$medicaments médicament${if (medicaments > 1) "s" else ""})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onFermer) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Fermer",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
             }
         }
     }
