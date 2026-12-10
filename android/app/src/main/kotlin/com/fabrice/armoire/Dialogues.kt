@@ -274,3 +274,66 @@ fun DialogueAjoutManuel(
         },
     )
 }
+/**
+ * Correction manuelle du stock restant. Un champ vide remet le stock en
+ * « inconnu » : l'application ne remplace pas une absence de donnée par zéro.
+ */
+@Composable
+fun DialogueStock(
+    titre: String,
+    restantsActuels: Int?,
+    enCours: Boolean,
+    erreur: String?,
+    onAnnuler: () -> Unit,
+    onValider: (Int?) -> Unit,
+) {
+    var saisie by remember { mutableStateOf(restantsActuels?.toString().orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = { if (!enCours) onAnnuler() },
+        title = { Text(titre) },
+        text = {
+            Column {
+                Text(
+                    "Indique ce qu'il reste dans la boîte. Laisse vide pour ne plus " +
+                        "suivre le stock.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = saisie,
+                    onValueChange = { saisie = Comprimes.filtrerSaisie(it) },
+                    label = { Text("Nombre de comprimés restants") },
+                    singleLine = true,
+                    enabled = !enCours,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (erreur != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        erreur,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onValider(Comprimes.depuisSaisie(saisie)) },
+                enabled = !enCours,
+            ) {
+                if (enCours) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Enregistrer")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onAnnuler, enabled = !enCours) { Text("Annuler") }
+        },
+    )
+}

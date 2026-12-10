@@ -40,6 +40,10 @@ data class DansBibliotheque(
     val boiteId: Int? = null,
     val dernierePrise: String? = null,
     val prisesSemaine: Int = 0,
+    /** Total du conditionnement, null si l'utilisateur ne l'a pas saisi. */
+    val comprimesTotal: Int? = null,
+    /** Comprimés restants, null si le stock n'est pas suivi. */
+    val comprimesRestants: Int? = null,
 )
 
 /** Une boîte de l'armoire locale. */
@@ -62,6 +66,8 @@ data class Boite(
     val rappelHeures: List<String> = emptyList(),
     val dernierePrise: String? = null,
     val prisesSemaine: Int = 0,
+    val comprimesTotal: Int? = null,
+    val comprimesRestants: Int? = null,
 )
 
 /** Une prise enregistrée dans le journal. */

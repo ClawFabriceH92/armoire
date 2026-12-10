@@ -83,6 +83,7 @@ class LocalStore(private val context: Context) {
             SQLiteDatabase.OPEN_READWRITE,
         )
         assurerColonnesRappel(ouverte)
+        assurerColonnesComprimes(ouverte)
         base = ouverte
         return ouverte
     }
@@ -110,6 +111,27 @@ class LocalStore(private val context: Context) {
         }
         if ("rappel_heures" !in existantes) {
             db.execSQL("ALTER TABLE boite ADD COLUMN rappel_heures TEXT")
+        }
+    }
+
+    /**
+     * Colonnes de suivi du stock de comprimés, ajoutées après la v2.8.
+     * Même modèle additif que les colonnes de rappel : ALTER idempotent, aucune
+     * table recréée, l'armoire de l'utilisateur reste intacte. Les deux valeurs
+     * sont nullables : `NULL` signifie « stock inconnu », pas « zéro ».
+     */
+    private fun assurerColonnesComprimes(db: SQLiteDatabase) {
+        val existantes = HashSet<String>()
+        db.rawQuery("PRAGMA table_info(boite)", null).use { c ->
+            while (c.moveToNext()) {
+                c.stringOrNull(1)?.let { existantes.add(it) }
+            }
+        }
+        if ("comprimes_total" !in existantes) {
+            db.execSQL("ALTER TABLE boite ADD COLUMN comprimes_total INTEGER")
+        }
+        if ("comprimes_restants" !in existantes) {
+            db.execSQL("ALTER TABLE boite ADD COLUMN comprimes_restants INTEGER")
         }
     }
 
@@ -443,12 +465,24 @@ class LocalStore(private val context: Context) {
                 } else {
                     "" to 0
                 }
+                val (stockTotal, stockRestant) = if (boiteId != null) {
+                    db.rawQuery(
+                        "SELECT comprimes_total, comprimes_restants FROM boite WHERE id=?",
+                        arrayOf(boiteId.toString()),
+                    ).use { s ->
+                        if (s.moveToFirst()) s.intOrNull(0) to s.intOrNull(1) else null to null
+                    }
+                } else {
+                    null to null
+                }
                 DansBibliotheque(
                     quantite = c.getInt(0),
                     peremption = c.stringOrNull(1),
                     boiteId = boiteId,
                     dernierePrise = derniere.ifBlank { null },
                     prisesSemaine = semaine,
+                    comprimesTotal = stockTotal,
+                    comprimesRestants = stockRestant,
                 )
             } else {
                 null
@@ -850,7 +884,8 @@ class LocalStore(private val context: Context) {
                    (SELECT MAX(p.pris_le) FROM prise p WHERE p.boite_id = b.id) AS derniere_prise,
                    (SELECT COUNT(*) FROM prise p WHERE p.boite_id = b.id
                       AND p.pris_le >= datetime('now','localtime','-7 days')) AS prises_semaine,
-                   b.rappel_quantite, b.rappel_jours, b.rappel_debut, b.rappel_heures
+                   b.rappel_quantite, b.rappel_jours, b.rappel_debut, b.rappel_heures,
+                   b.comprimes_total, b.comprimes_restants
             FROM boite b
             LEFT JOIN medicament m ON m.cis = b.cis
             ORDER BY b.peremption IS NULL, b.peremption
@@ -884,6 +919,8 @@ class LocalStore(private val context: Context) {
                             ?.map { it.trim() }
                             ?.filter { it.isNotBlank() }
                             .orEmpty(),
+                        comprimesTotal = c.intOrNull(17),
+                        comprimesRestants = c.intOrNull(18),
                     )
                 )
             }
@@ -900,6 +937,29 @@ class LocalStore(private val context: Context) {
             }
         }.getOrNull()
     }
+
+    /** Nombre de médicaments chargés (retour du bandeau de mise à jour de la base). */
+    suspend fun nombreMedicaments(): Int = withContext(Dispatchers.IO) {
+        val db = assurerBase()
+        db.rawQuery("SELECT COUNT(*) FROM medicament", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    /**
+     * Corrige le stock restant à la main (erreur de saisie, boîte changée).
+     * `null` remet le stock en « inconnu » : on n'invente pas un zéro.
+     */
+    suspend fun corrigerComprimes(boiteId: Int, restants: Int?): Unit =
+        withContext(Dispatchers.IO) {
+            val db = assurerBase()
+            val valeurs = ContentValues().apply {
+                if (restants == null) putNull("comprimes_restants")
+                else put("comprimes_restants", restants.coerceAtLeast(0))
+            }
+            val lignes = db.update("boite", valeurs, "id=?", arrayOf(boiteId.toString()))
+            if (lignes == 0) throw ArmoireException(404, "Boîte introuvable.")
+        }
 
     private fun colonnesDe(db: SQLiteDatabase, schema: String, table: String): List<String> {
         val liste = ArrayList<String>()
@@ -979,6 +1039,8 @@ class LocalStore(private val context: Context) {
         peremption: String,
         quantite: Int = 1,
         note: String? = null,
+        comprimesTotal: Int? = null,
+        comprimesRestants: Int? = null,
     ): AddedBoite = withContext(Dispatchers.IO) {
         if (!Regex("\\d{4}-\\d{2}").matches(peremption)) {
             throw ArmoireException(400, "Péremption attendue au format AAAA-MM")
@@ -1022,6 +1084,11 @@ class LocalStore(private val context: Context) {
             put("peremption", peremption)
             put("quantite", quantite)
             put("note", note)
+            // Stock facultatif : null = non suivi, jamais 0 par défaut.
+            if (comprimesTotal != null) put("comprimes_total", comprimesTotal.coerceAtLeast(0))
+            if (comprimesRestants != null) {
+                put("comprimes_restants", comprimesRestants.coerceAtLeast(0))
+            }
         }
         val id = db.insertOrThrow("boite", null, valeurs)
         AddedBoite(id.toInt(), cisFinal, cip13, peremption)
@@ -1112,7 +1179,31 @@ class LocalStore(private val context: Context) {
                 put("cis", cis ?: cisBoite)
                 put("pris_le", horodatage)
             }
-            val id = db.insertOrThrow("prise", null, valeurs)
+            // Prise et décrément dans la même transaction : jamais une prise
+            // enregistrée sans que le stock suive (ou l'inverse).
+            var id = 0L
+            db.beginTransaction()
+            try {
+                id = db.insertOrThrow("prise", null, valeurs)
+                db.rawQuery(
+                    "SELECT comprimes_restants FROM boite WHERE id=?",
+                    arrayOf(boiteId.toString()),
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        // Même logique testée en JVM : plancher à zéro, null reste null.
+                        val nouveau = Comprimes.apresPrise(c.intOrNull(0))
+                        if (nouveau != null) {
+                            db.execSQL(
+                                "UPDATE boite SET comprimes_restants=? WHERE id=?",
+                                arrayOf<Any>(nouveau, boiteId),
+                            )
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
             Prise(id.toInt(), boiteId, cis ?: cisBoite, horodatage)
         }
 
@@ -1315,4 +1406,8 @@ class LocalStore(private val context: Context) {
 
 private fun android.database.Cursor.stringOrNull(index: Int): String? {
     return if (isNull(index)) null else getString(index)?.takeIf { it.isNotBlank() }
+}
+
+private fun android.database.Cursor.intOrNull(index: Int): Int? {
+    return if (isNull(index)) null else getInt(index)
 }

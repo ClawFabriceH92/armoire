@@ -213,3 +213,15 @@ fun extraitAnnote(extrait: String?): AnnotatedString {
         }
     }
 }
+
+/**
+ * Couleur du stock restant : discret quand il est confortable, orange sous le
+ * seuil d'alerte, rouge quand la boîte est vide.
+ */
+@Composable
+fun couleurStock(restants: Int?): Color = when {
+    restants == null -> MaterialTheme.colorScheme.onSurfaceVariant
+    Comprimes.estVide(restants) -> Semantique.RougeTexte
+    Comprimes.estFaible(restants) -> Semantique.OrangeTexte
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}

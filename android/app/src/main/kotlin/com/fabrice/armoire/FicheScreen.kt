@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +97,12 @@ fun FicheScreen(
     var dialogue by remember { mutableStateOf(false) }
     var enregistrement by remember { mutableStateOf(false) }
     var erreurAjout by remember { mutableStateOf<String?>(null) }
+
+    // Correction manuelle du stock de comprimés d'une boîte déjà enregistrée.
+    var stockBoiteId by remember { mutableStateOf<Int?>(null) }
+    var stockActuel by remember { mutableStateOf<Int?>(null) }
+    var stockEnCours by remember { mutableStateOf(false) }
+    var erreurStock by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -176,7 +188,15 @@ fun FicheScreen(
             when {
                 chargement -> LoadingBox("Chargement de la fiche…")
                 erreur != null -> ErrorPanel(erreur!!, onRetry = { charger() })
-                med != null -> ContenuFiche(med, onJaiPris = { enregistrerPrise(it) })
+                med != null -> ContenuFiche(
+                    med = med,
+                    onJaiPris = { enregistrerPrise(it) },
+                    onCorrigerStock = { id ->
+                        stockActuel = med.dansBibliotheque?.comprimesRestants
+                        erreurStock = null
+                        stockBoiteId = id
+                    },
+                )
             }
         }
     }
@@ -189,16 +209,22 @@ fun FicheScreen(
             enCours = enregistrement,
             erreur = erreurAjout,
             onAnnuler = { if (!enregistrement) dialogue = false },
-            onValider = { peremption ->
+            onValider = { peremption, total, restants ->
                 enregistrement = true
                 erreurAjout = null
                 scope.launch {
                     try {
-                        store.ajouterBoite(codeEffectif, peremption)
+                        store.ajouterBoite(
+                            code = codeEffectif,
+                            peremption = peremption,
+                            comprimesTotal = total,
+                            comprimesRestants = restants,
+                        )
                         medicament = store.ficheParCis(cis)
                         dialogue = false
+                        val stock = Comprimes.libelle(restants)?.let { " · $it" }.orEmpty()
                         snackbar.showSnackbar(
-                            "Boîte ajoutée · péremption ${formaterPeremption(peremption)}"
+                            "Boîte ajoutée · péremption ${formaterPeremption(peremption)}$stock"
                         )
                     } catch (e: ArmoireException) {
                         erreurAjout = e.message
@@ -211,12 +237,43 @@ fun FicheScreen(
             },
         )
     }
+
+    // Correction du stock d'une boîte déjà présente dans l'armoire.
+    stockBoiteId?.let { id ->
+        DialogueStock(
+            titre = "Comprimés restants",
+            restantsActuels = stockActuel,
+            enCours = stockEnCours,
+            erreur = erreurStock,
+            onAnnuler = { if (!stockEnCours) stockBoiteId = null },
+            onValider = { restants ->
+                stockEnCours = true
+                erreurStock = null
+                scope.launch {
+                    try {
+                        store.corrigerComprimes(id, restants)
+                        medicament = store.ficheParCis(cis)
+                        stockBoiteId = null
+                        snackbar.showSnackbar("Stock corrigé.")
+                    } catch (e: Exception) {
+                        erreurStock = e.message ?: "Correction impossible."
+                    } finally {
+                        stockEnCours = false
+                    }
+                }
+            },
+        )
+    }
 }
 
 // ---------------------------------------------------------------- contenu
 
 @Composable
-private fun ContenuFiche(med: Medicament, onJaiPris: (Int) -> Unit) {
+private fun ContenuFiche(
+    med: Medicament,
+    onJaiPris: (Int) -> Unit,
+    onCorrigerStock: (Int) -> Unit,
+) {
     val indications = med.indications?.takeIf { it.isNotBlank() }
     val posologie = med.posologie?.takeIf { it.isNotBlank() }
 
@@ -232,7 +289,14 @@ private fun ContenuFiche(med: Medicament, onJaiPris: (Int) -> Unit) {
         }
 
         med.dansBibliotheque?.let { deja ->
-            item { BandeauDejaDansArmoire(deja) }
+            item {
+                BandeauDejaDansArmoire(
+                    deja = deja,
+                    onCorriger = deja.boiteId?.let { id ->
+                        { onCorrigerStock(id) }
+                    },
+                )
+            }
             deja.boiteId?.let { boiteId ->
                 item {
                     FilledTonalButton(
@@ -682,7 +746,10 @@ private fun CarteEnPratique(momentPrise: String?, doseMax: String?) {
 }
 
 @Composable
-private fun BandeauDejaDansArmoire(deja: DansBibliotheque) {
+private fun BandeauDejaDansArmoire(
+    deja: DansBibliotheque,
+    onCorriger: (() -> Unit)? = null,
+) {
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
         shape = RoundedCornerShape(14.dp),
@@ -698,7 +765,7 @@ private fun BandeauDejaDansArmoire(deja: DansBibliotheque) {
                 tint = MaterialTheme.colorScheme.primary,
             )
             Spacer(Modifier.width(10.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     "Déjà dans ton armoire · péremption " +
                         formaterPeremption(deja.peremption),
@@ -714,6 +781,20 @@ private fun BandeauDejaDansArmoire(deja: DansBibliotheque) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val stock = Comprimes.libelle(deja.comprimesRestants)
+                if (stock != null) {
+                    Text(
+                        stock,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = couleurStock(deja.comprimesRestants),
+                        fontWeight = if (Comprimes.estFaible(deja.comprimesRestants) ||
+                            Comprimes.estVide(deja.comprimesRestants)
+                        ) FontWeight.Medium else FontWeight.Normal,
+                    )
+                }
+            }
+            if (onCorriger != null && deja.boiteId != null) {
+                TextButton(onClick = onCorriger) { Text("Corriger") }
             }
         }
     }
@@ -826,13 +907,16 @@ private fun DialoguePeremption(
     enCours: Boolean,
     erreur: String?,
     onAnnuler: () -> Unit,
-    onValider: (String) -> Unit,
+    onValider: (peremption: String, total: Int?, restants: Int?) -> Unit,
 ) {
     val calendrier = remember { Calendar.getInstance() }
     var mois by remember { mutableIntStateOf(calendrier.get(Calendar.MONTH) + 1) }
     var annee by remember { mutableIntStateOf(calendrier.get(Calendar.YEAR) + 2) }
     var menuMois by remember { mutableStateOf(false) }
     var menuAnnee by remember { mutableStateOf(false) }
+    // Stock facultatif : vide = non suivi, jamais 0 par défaut.
+    var saisieComprimes by remember { mutableStateOf("") }
+    var nonOuverte by remember { mutableStateOf(false) }
 
     val nomsMois = listOf(
         "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
@@ -846,7 +930,7 @@ private fun DialoguePeremption(
         onDismissRequest = { if (!enCours) onAnnuler() },
         title = { Text("Date de péremption") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Choisis le mois et l'année indiqués sur la boîte.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -906,6 +990,44 @@ private fun DialoguePeremption(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                Spacer(Modifier.height(16.dp))
+                Text("Comprimés (facultatif)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Indique le nombre de comprimés pour suivre le stock. " +
+                        "Laisse vide si tu ne le connais pas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = saisieComprimes,
+                    onValueChange = { saisieComprimes = Comprimes.filtrerSaisie(it) },
+                    label = {
+                        Text(
+                            if (nonOuverte) "Nombre de comprimés dans la boîte"
+                            else "Nombre de comprimés restants"
+                        )
+                    },
+                    singleLine = true,
+                    enabled = !enCours,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = nonOuverte,
+                        onCheckedChange = { nonOuverte = it },
+                        enabled = !enCours,
+                    )
+                    Text("Boîte non ouverte (pleine)", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (saisieComprimes.isNotEmpty()) {
+                    TextButton(
+                        onClick = { saisieComprimes = "" },
+                        enabled = !enCours,
+                    ) { Text("Ignorer le stock") }
+                }
                 if (erreur != null) {
                     Spacer(Modifier.height(10.dp))
                     Text(
@@ -918,7 +1040,14 @@ private fun DialoguePeremption(
         },
         confirmButton = {
             Button(
-                onClick = { onValider(peremption) },
+                onClick = {
+                    val comprimes = Comprimes.depuisSaisie(saisieComprimes)
+                    onValider(
+                        peremption,
+                        if (nonOuverte) comprimes else null,
+                        comprimes,
+                    )
+                },
                 enabled = !enCours,
             ) {
                 if (enCours) {

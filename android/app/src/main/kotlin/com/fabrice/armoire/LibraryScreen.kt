@@ -104,6 +104,9 @@ fun LibraryScreen(
     var boiteRappel by remember { mutableStateOf<Boite?>(null) }
     var boitePicker by remember { mutableStateOf<Boite?>(null) }
     var boiteTraitement by remember { mutableStateOf<ReglageRappel?>(null) }
+    var boiteStock by remember { mutableStateOf<Boite?>(null) }
+    var stockEnCours by remember { mutableStateOf(false) }
+    var erreurStock by remember { mutableStateOf<String?>(null) }
     var attentePermission by remember { mutableStateOf<ReglageRappel?>(null) }
     var explicationNotif by remember { mutableStateOf(false) }
 
@@ -366,6 +369,10 @@ fun LibraryScreen(
                         onLongClick = { aSupprimer = boite },
                         onJaiPris = { enregistrerPrise(boite) },
                         onHistorique = { ouvrirHistorique(boite) },
+                        onStock = {
+                            erreurStock = null
+                            boiteStock = boite
+                        },
                         onRappel = {
                             if (boite.rappelActif) boiteRappel = boite else boitePicker = boite
                         },
@@ -437,6 +444,34 @@ fun LibraryScreen(
                     onClick = { aSupprimer = null },
                     enabled = !suppressionEnCours,
                 ) { Text("Annuler") }
+            },
+        )
+    }
+
+    // ---------------------------------------------------------- stock
+
+    boiteStock?.let { boite ->
+        DialogueStock(
+            titre = "Comprimés restants",
+            restantsActuels = boite.comprimesRestants,
+            enCours = stockEnCours,
+            erreur = erreurStock,
+            onAnnuler = { if (!stockEnCours) boiteStock = null },
+            onValider = { restants ->
+                stockEnCours = true
+                erreurStock = null
+                scope.launch {
+                    try {
+                        store.corrigerComprimes(boite.id, restants)
+                        boiteStock = null
+                        charger()
+                        Toast.makeText(context, "Stock mis à jour.", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        erreurStock = e.message ?: "Correction impossible."
+                    } finally {
+                        stockEnCours = false
+                    }
+                }
             },
         )
     }
@@ -753,6 +788,7 @@ private fun CarteBoite(
     onJaiPris: () -> Unit,
     onHistorique: () -> Unit,
     onRappel: () -> Unit,
+    onStock: () -> Unit,
 ) {
     val (fond, texte) = when (boite.statut) {
         "perime" -> Semantique.RougeFond to Semantique.RougeTexte
@@ -787,6 +823,31 @@ private fun CarteBoite(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Comprimes.libelle(boite.comprimesRestants)?.let { stock ->
+                            Text(
+                                stock,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = couleurStock(boite.comprimesRestants),
+                                fontWeight = if (Comprimes.estFaible(boite.comprimesRestants) ||
+                                    Comprimes.estVide(boite.comprimesRestants)
+                                ) FontWeight.Medium else FontWeight.Normal,
+                            )
+                        } ?: Text(
+                            "Stock non suivi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = onStock,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                if (boite.comprimesRestants == null) "Suivre" else "Corriger",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Badge(libelleStatut(boite.statut), fond, texte)
