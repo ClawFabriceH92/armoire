@@ -66,7 +66,13 @@ class LocalStore(private val context: Context) {
                 sauvegarde.delete()
             }
         }
-        if (!cible.exists() || cible.length() < TAILLE_MINIMALE) {
+        if (!cible.exists()) {
+            copierAssetVers(cible)
+        } else if (cible.length() < TAILLE_MINIMALE) {
+            // Base tronquée ou corrompue : on ne l'efface pas en silence.
+            // L'utilisateur peut au moins récupérer le fichier en cas de besoin.
+            val corrompue = File(cible.path + ".corrompue.bak")
+            runCatching { cible.renameTo(corrompue) }
             copierAssetVers(cible)
         } else if (lireVersion(cible) < VERSION_BASE) {
             migrerVersV2(cible)

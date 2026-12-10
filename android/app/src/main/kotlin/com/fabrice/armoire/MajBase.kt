@@ -117,9 +117,18 @@ object MajBase {
             throw ArmoireException(502, "Archive incomplète, réessaie.")
         }
         if (info.sha256.isNotBlank()) {
-            val empreinte = MessageDigest.getInstance("SHA-256")
-                .digest(archive.readBytes())
-                .joinToString("") { "%02x".format(it) }
+            // Digest par blocs : l'archive fait ~20 Mo, inutile de la charger
+            // entière en mémoire sur un téléphone à faible RAM.
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.inputStream().use { entree ->
+                val tampon = ByteArray(64 * 1024)
+                while (true) {
+                    val lus = entree.read(tampon)
+                    if (lus <= 0) break
+                    digest.update(tampon, 0, lus)
+                }
+            }
+            val empreinte = digest.digest().joinToString("") { "%02x".format(it) }
             if (!empreinte.equals(info.sha256, ignoreCase = true)) {
                 archive.delete()
                 throw ArmoireException(502, "Empreinte incorrecte, base non installée.")
