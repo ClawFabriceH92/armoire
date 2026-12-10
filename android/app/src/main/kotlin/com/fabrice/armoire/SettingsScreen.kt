@@ -171,6 +171,11 @@ fun SettingsScreen(store: LocalStore) {
             else "Base installée : $baseLe",
             style = MaterialTheme.typography.bodyMedium,
         )
+        Text(
+            "Vérification automatique au lancement, au plus une fois par 24 h.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         val dispo = baseDispo
         when {
             dispo == null -> Text(

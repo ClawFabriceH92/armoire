@@ -37,8 +37,16 @@ object MajBase {
         val taille: Long,
     )
 
-    /** Lit le manifeste publié (notes de la release). Null si hors ligne. */
+    /**
+     * Lit le manifeste publié (notes de la release). Null si hors ligne.
+     * Aucune exception ne remonte : le lancement de l'application ne doit
+     * jamais dépendre du réseau.
+     */
     suspend fun disponible(): Info? = withContext(Dispatchers.IO) {
+        runCatching { lireManifeste() }.getOrNull()
+    }
+
+    private fun lireManifeste(): Info? {
         val conn = (URL(API_RELEASE).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("Accept", "application/vnd.github+json")
@@ -47,18 +55,18 @@ object MajBase {
             readTimeout = 8000
         }
         try {
-            if (conn.responseCode != 200) return@withContext null
+            if (conn.responseCode != 200) return null
             val release = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
 
             // Manifeste = bloc JSON dans les notes de la release.
             val notes = release.optString("body")
             val debut = notes.indexOf('{')
             val fin = notes.lastIndexOf('}')
-            if (debut < 0 || fin <= debut) return@withContext null
+            if (debut < 0 || fin <= debut) return null
             val manifeste = JSONObject(notes.substring(debut, fin + 1))
 
             // Téléchargement par identifiant d'asset : contenu frais garanti.
-            val assets = release.optJSONArray("assets") ?: return@withContext null
+            val assets = release.optJSONArray("assets") ?: return null
             var identifiant = 0L
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
@@ -67,9 +75,9 @@ object MajBase {
                     break
                 }
             }
-            if (identifiant == 0L) return@withContext null
+            if (identifiant == 0L) return null
 
-            Info(
+            return Info(
                 baseLe = manifeste.optString("base_le"),
                 url = API_ASSET + identifiant,
                 sha256 = manifeste.optString("sha256"),
@@ -78,6 +86,50 @@ object MajBase {
         } finally {
             conn.disconnect()
         }
+    }
+
+    // ------------------------------------------------ vérification automatique
+
+    private const val PREFS = "armoire_preferences"
+    private const val CLE_DERNIERE_VERIF = "base_verifiee_le"
+    private const val DELAI_VERIFICATION_MS = 24L * 60 * 60 * 1000
+
+    /**
+     * Vérifie la base au lancement, au plus une fois par 24 h.
+     *
+     * Le créneau n'est consommé que si le manifeste a pu être lu : une panne
+     * réseau ne bloque pas la tentative du prochain lancement. L'installation
+     * se fait sur le dispatcher IO, donc sans bloquer l'UI. Toute erreur est
+     * silencieuse (retour null), une nouvelle tentative aura lieu après le délai.
+     *
+     * @return le nombre de médicaments si une nouvelle base a été installée, sinon null.
+     */
+    suspend fun verifierAuLancement(context: Context, store: LocalStore): Int? =
+        withContext(Dispatchers.IO) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val maintenant = System.currentTimeMillis()
+            val derniere = prefs.getLong(CLE_DERNIERE_VERIF, 0L)
+            if (derniere > 0 && maintenant - derniere < DELAI_VERIFICATION_MS) {
+                return@withContext null
+            }
+            val info = disponible() ?: return@withContext null
+            // Créneau consommé seulement après une lecture réussie du manifeste.
+            prefs.edit().putLong(CLE_DERNIERE_VERIF, maintenant).apply()
+            if (!basePlusRecente(info.baseLe, store.baseLe())) return@withContext null
+            runCatching {
+                installer(context, store, info)
+                store.nombreMedicaments()
+            }.getOrNull()
+        }
+
+    /** Vrai si la base distante (AAAA-MM-JJ) est strictement plus récente. */
+    fun basePlusRecente(distante: String?, locale: String?): Boolean {
+        val d = distante?.trim().orEmpty()
+        if (d.isEmpty()) return false
+        val l = locale?.trim().orEmpty()
+        if (l.isEmpty()) return true
+        // Dates ISO : l'ordre lexicographique est l'ordre chronologique.
+        return d > l
     }
 
     /**
