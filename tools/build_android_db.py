@@ -24,6 +24,26 @@ DEST = ROOT / "android" / "app" / "src" / "main" / "assets" / "armoire.db"
 
 # Longueur maximale du texte conservé pour la posologie (les rubriques font parfois 6 000 caractères).
 MAX_POSOLOGIE = 2500
+MARQUEUR_TRONCATURE = " […]"
+
+
+def tronquer_proprement(txt: str, maximum: int) -> str:
+    """Coupe sur une fin de phrase (sinon un espace) et signale la coupe.
+
+    Une troncature silencieuse au milieu d'un mot pouvait retirer la fin d'une
+    mise en garde sans que l'utilisateur puisse le savoir.
+    """
+    if len(txt) <= maximum:
+        return txt
+    coupe = txt[:maximum]
+    fin = max(coupe.rfind(". "), coupe.rfind(".\n"), coupe.rfind("! "), coupe.rfind("? "))
+    if fin >= maximum // 2:
+        return coupe[: fin + 1].rstrip() + MARQUEUR_TRONCATURE
+    espace = coupe.rfind(" ")
+    if espace > 0:
+        coupe = coupe[:espace]
+    return coupe.rstrip() + MARQUEUR_TRONCATURE
+
 
 STOPWORDS = {
     "les", "des", "une", "aux", "est", "que", "qui", "pour", "par", "sur", "dans", "avec",
@@ -78,13 +98,13 @@ CREATE TABLE boite (
     quantite INTEGER DEFAULT 1, note TEXT,
     rappel_heure TEXT,
     rappel_actif INTEGER DEFAULT 0,
-    ajoute_le TEXT DEFAULT (datetime('now'))
+    ajoute_le TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE prise (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     boite_id INTEGER NOT NULL,
     cis TEXT,
-    pris_le TEXT DEFAULT (datetime('now'))
+    pris_le TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX idx_prise_boite ON prise(boite_id);
 PRAGMA user_version = 3;
@@ -141,11 +161,22 @@ def main() -> None:
         WHERE m.cis IN (SELECT cis FROM presentation)
         """
     ).fetchall()
+
+    # Les substances actives entrent dans le nom normalisé : l'écran annonce
+    # une recherche par substance, or « paracétamol » ne trouvait pas DOLIPRANE.
+    substances: dict[str, list[str]] = {}
+    for row in src.execute("SELECT cis, substance FROM composition"):
+        nom = (row["substance"] or "").strip()
+        if nom:
+            substances.setdefault(row["cis"], []).append(nom)
+
     dst.executemany(
         "INSERT INTO medicament(cis,denomination,nom_normalise,forme,voie,titulaire,sur_ordonnance,condition_prescription)"
         " VALUES (?,?,?,?,?,?,?,?)",
         [
-            (r["cis"], r["denomination"], normaliser(r["denomination"]), r["forme"], r["voie"],
+            (r["cis"], r["denomination"],
+             normaliser(" ".join([r["denomination"], *substances.get(r["cis"], [])])),
+             r["forme"], r["voie"],
              r["titulaire"], 1 if r["sur_ordonnance"] else 0, r["condition"])
             for r in meds
         ],
@@ -174,7 +205,7 @@ def main() -> None:
     n_moment = n_dose = 0
     for r in fiches:
         ind = (r["indications"] or "").strip()
-        pos = (r["posologie"] or "").strip()[:MAX_POSOLOGIE]
+        pos = tronquer_proprement((r["posologie"] or "").strip(), MAX_POSOLOGIE)
         moment, dose = extraire(pos)
         n_moment += bool(moment)
         n_dose += bool(dose)

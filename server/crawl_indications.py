@@ -110,7 +110,19 @@ def extract(raw: str) -> tuple[str, str]:
     ind = re.sub(r"^\s*4\.1\.?\s*", "", " ".join(ind.split()))
     pos = re.sub(r"^\s*4\.2\.?\.?\s*", "", " ".join(pos.split()))
     ind = nettoyer_indications(ind)
-    return ind.strip()[:6000], pos.strip()[:6000]
+    return couper_proprement(ind.strip()), couper_proprement(pos.strip())
+
+
+def couper_proprement(txt: str, maximum: int = 6000) -> str:
+    """Coupe sur une fin de phrase ou un espace, jamais au milieu d'un mot."""
+    if len(txt) <= maximum:
+        return txt
+    coupe = txt[:maximum]
+    fin = max(coupe.rfind(". "), coupe.rfind(".\n"))
+    if fin >= maximum // 2:
+        return coupe[: fin + 1].rstrip()
+    espace = coupe.rfind(" ")
+    return coupe[:espace].rstrip() if espace > 0 else coupe
 
 
 # ---------------------------------------------------------------- nettoyage
