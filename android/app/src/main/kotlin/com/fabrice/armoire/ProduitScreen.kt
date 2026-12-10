@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SearchOff
@@ -52,6 +53,7 @@ private sealed interface EtatProduit {
     data object Chargement : EtatProduit
     data class Trouve(val produit: ProduitExterne) : EtatProduit
     data class Inconnu(val detail: String) : EtatProduit
+    data class Erreur(val detail: String) : EtatProduit
 }
 
 /**
@@ -84,7 +86,7 @@ fun ProduitScreen(
             OpenFoodFacts.Resultat.Inconnu -> EtatProduit.Inconnu(
                 "Ce code n'est pas référencé dans Open Food Facts."
             )
-            is OpenFoodFacts.Resultat.Erreur -> EtatProduit.Inconnu(resultat.message)
+            is OpenFoodFacts.Resultat.Erreur -> EtatProduit.Erreur(resultat.message)
         }
     }
 
@@ -106,12 +108,14 @@ fun ProduitScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            Text(
-                "Ce code ne correspond pas à un médicament référencé.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            if (etat !is EtatProduit.Erreur) {
+                Text(
+                    "Ce code ne correspond pas à un médicament référencé.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
 
             when (val courant = etat) {
                 EtatProduit.Chargement -> Column(
@@ -137,6 +141,63 @@ fun ProduitScreen(
                         dialoguePeremption = true
                     },
                 )
+
+                is EtatProduit.Erreur -> Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(56.dp),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Connexion impossible",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        courant.detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Le produit n'a pas pu être vérifié : ce n'est pas la " +
+                            "preuve qu'il n'existe pas.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = { tentative++ },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Réessayer")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            erreurAjout = null
+                            dialogueManuel = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Ajouter manuellement")
+                    }
+                }
 
                 is EtatProduit.Inconnu -> Column(
                     Modifier
