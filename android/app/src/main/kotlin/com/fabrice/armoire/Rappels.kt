@@ -239,6 +239,20 @@ object Rappels {
         }
     }
 
+    /** Version affichée sur l'écran verrouillé : ni nom, ni quantité, ni jour. */
+    private fun notificationPublique(
+        context: Context,
+        ouverture: PendingIntent,
+    ): android.app.Notification =
+        NotificationCompat.Builder(context, CANAL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Rappel de prise")
+            .setContentText("Ouvre l'application pour voir le détail.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(ouverture)
+            .build()
+
     fun notifier(
         context: Context,
         boiteId: Int,
@@ -312,6 +326,10 @@ object Rappels {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(ouverture)
+            // Le nom du médicament révèle une pathologie : sur l'écran
+            // verrouillé, on n'affiche qu'un libellé neutre.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(notificationPublique(context, ouverture))
             .addAction(0, "J'ai pris", pris)
             .addAction(0, "Reporter 15 min", reporter)
             .build()
